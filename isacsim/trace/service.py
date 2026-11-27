@@ -25,6 +25,19 @@ SENSOR_FIELDS = [
     {"name": "ghost", "type": "bool", "role": "flag"},
 ]
 
+UAV_FIELDS = [
+    {"name": "id", "type": "string", "role": "identity"},
+    {"name": "phase", "type": "enum", "width": 14},
+    {"name": "x", "type": "float", "unit": "m", "precision": 1},
+    {"name": "y", "type": "float", "unit": "m", "precision": 1},
+    {"name": "z", "type": "float", "unit": "m", "precision": 1},
+    {"name": "battery_pct", "type": "float", "unit": "%", "precision": 1},
+    {"name": "link", "type": "enum", "width": 8},
+    {"name": "rid", "type": "enum", "width": 7},
+    {"name": "flags", "type": "string"},
+    {"name": "affected", "type": "bool", "role": "flag"},
+]
+
 FLEET_FIELDS = [
     {"name": "id", "type": "string", "role": "identity"},
     {"name": "cls", "type": "enum", "width": 9},
@@ -217,6 +230,9 @@ class TraceService:
         self._target("veh:fleet", "table", "Vehicles", "Fleet · vehicles",
                      description="在线车辆；默认按受影响/ID 排序",
                      fields=FLEET_FIELDS, key_field="id", order=30)
+        self._target("uav:fleet", "table", "UAV", "Fleet · UAVs",
+                     description="低空 UAV 真值/上报状态；与 state.snapshot 分开",
+                     fields=UAV_FIELDS, key_field="id", order=32)
         self._target("net:pc5", "struct", "Network", "PC5 · link metrics",
                      description="信道负载与链路质量", order=40)
         self._target("v2x:cpm", "table", "V2X", "CPM · broadcast summary",
@@ -544,6 +560,8 @@ class TraceService:
     # CPM 摘要（v2x:cpm）
     def _cpm_ghost_ids(self, sender: str) -> set[int]:
         """CPM 摘要不含 entity，只能按 object_id 回查传感器目标列表里的幽灵。"""
+        if self.sim.sensing is None:
+            return set()
         sensor_objects = self.sim.sensing.last_objects.get(sender) or []
         return {
             o.get("object_id") for o in sensor_objects
@@ -686,6 +704,7 @@ class TraceService:
             self._collect_live_evidence()
             self._update_sensors()
             self._update_vehicles(ctx)
+            self._update_uavs(ctx)
             self._update_pc5(ctx)
             self._update_v2x()
             self._update_detector()
@@ -775,6 +794,8 @@ class TraceService:
                 self._ensure_state_target(info["victim"])
 
     def _update_sensors(self) -> None:
+        if self.sim.sensing is None:
+            return
         for sensor in self.sim.scene.sensors:
             tid = f"sensor:{sensor.id}.objects"
             ft = self.sim.sensing.last_frame_t.get(sensor.id)
@@ -817,6 +838,31 @@ class TraceService:
                     target_id=tid, attack_id=self._attack_for_entity(f"rsu:{sensor.id}"),
                     severity="attack",
                 )
+
+
+    def _update_uavs(self, ctx) -> None:
+        uavs = ctx.uavs or {}
+        if not uavs:
+            return
+        rows = []
+        for u in uavs.values():
+            flags = list(self.sim.flags.get(u.uav_id, []))
+            rows.append({
+                "id": u.uav_id, "phase": u.phase,
+                "x": round(float(u.x), 1), "y": round(float(u.y), 1),
+                "z": round(float(u.z), 1),
+                "battery_pct": round(float(u.battery_pct), 1),
+                "link": u.link_state, "rid": u.rid_state,
+                "flags": ",".join(flags), "affected": bool(flags),
+            })
+        rows.sort(key=lambda r: (not r["affected"], r["id"]))
+        prev = self._prev_rows.get("uav:fleet", [])
+        delta = _diff_rows(prev, rows, "id")
+        self._prev_rows["uav:fleet"] = rows
+        self._frame("uav:fleet", {"rows": rows[:40], "total": len(rows),
+                                  "affected": sum(1 for r in rows if r["affected"])},
+                    summary=f"{len(rows)} UAVs · {sum(1 for r in rows if r['affected'])} affected",
+                    delta=delta)
 
     def _update_vehicles(self, ctx) -> None:
         vehicles = ctx.vehicles or {}
@@ -903,6 +949,8 @@ class TraceService:
 
     def _update_pc5(self, ctx) -> None:
         v = self.sim.v2x
+        if v is None:
+            return
         v2x = (ctx.extras.get("layers") or {}).get("v2x")
         extra = float(getattr(v2x, "extra_load", 0.0) or 0.0)
         values = {
@@ -992,13 +1040,14 @@ class TraceService:
             "t": round(self._t, 3), "tick": self._tick,
             "state": self.sim.state,
             "vehicles": len(self.sim.sumo.vehicles()) if self.sim.sumo is not None else 0,
+            "uavs": len(self.sim.airspace.uavs()) if self.sim.airspace is not None else 0,
             "attacks": len(self.sim.scheduler.instances),
             "active_attacks": len([i for i in self.sim.scheduler.instances
                                    if i.started and not i.finished]),
             "alerts": (len(self.sim.detector.alerts) if self.sim.detector else 0),
         }
         self._frame("scene:summary", values,
-                    summary=f"{values['vehicles']} veh · t={values['t']:.2f}")
+                    summary=(f"{values['vehicles']} veh · {values['uavs']} uav · t={values['t']:.2f}"))
 
     # ------------------------------------------------------------------
     # stepping

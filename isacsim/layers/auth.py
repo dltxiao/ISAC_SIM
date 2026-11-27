@@ -64,6 +64,28 @@ class AuthLayer:
                     "pseudonym": f"PN-{v.vid}-{idx}",
                     "status": "valid",
                 })
+        # 低空 UAV 基线证书/指纹：只作 U4 证据，不实现任务1认证协议。
+        for u in getattr(ctx, "uavs", {}).values():
+            uid = u.uav_id
+            if uid not in self._issued:
+                self._issued.add(uid)
+                self._pseudo_idx[uid] = 1
+                self._rotate_at[uid] = t + float(self.rng.uniform(6.0, 12.0))
+                ctx.emit("auth.cert", uid, f"uav:{uid}", {
+                    "node_id": uid, "event": "issue",
+                    "cert_id": f"CERT-{uid}-1", "pseudonym": f"PN-{uid}-1",
+                    "status": "valid", "node_kind": "uav",
+                })
+            elif t >= self._rotate_at.get(uid, 1e9):
+                self._pseudo_idx[uid] += 1
+                idx = self._pseudo_idx[uid]
+                self._rotate_at[uid] = t + float(self.rng.uniform(6.0, 12.0))
+                ctx.emit("auth.cert", uid, f"uav:{uid}", {
+                    "node_id": uid, "event": "rotate",
+                    "cert_id": f"CERT-{uid}-{idx}", "pseudonym": f"PN-{uid}-{idx}",
+                    "status": "valid", "node_kind": "uav",
+                })
+
         # 指纹 1 Hz
         if int(t) != int(t - ctx.step_s):
             for v in ctx.vehicles.values():
@@ -77,4 +99,14 @@ class AuthLayer:
                     "iq_phase_deg": round(base["iq_phase_deg"] + float(self.rng.normal(0.0, 0.08)), 2),
                     "rssi_dbm": round(base["rssi_base_dbm"] + float(self.rng.normal(0.0, 1.2)), 1),
                     "auth_result": "pass",
+                })
+            for u in getattr(ctx, "uavs", {}).values():
+                base = baseline_fingerprint(u.uav_id)
+                ctx.emit("auth.fingerprint", u.uav_id, f"uav:{u.uav_id}", {
+                    "node_id": u.uav_id,
+                    "cfo_ppm": round(base["cfo_ppm"] + float(self.rng.normal(0.0, 0.03)), 3),
+                    "iq_gain_db": round(base["iq_gain_db"] + float(self.rng.normal(0.0, 0.02)), 3),
+                    "iq_phase_deg": round(base["iq_phase_deg"] + float(self.rng.normal(0.0, 0.08)), 2),
+                    "rssi_dbm": round(base["rssi_base_dbm"] + float(self.rng.normal(0.0, 1.2)), 1),
+                    "auth_result": "pass", "node_kind": "uav",
                 })

@@ -93,3 +93,14 @@ def test_lowalt_record_contract_for_prototype():
     assert c2["direction"] in ("ul", "dl")
     plan = by["utm.flightplan"][0]
     assert {"plan_id", "uav_id", "corridor_id", "status"} <= set(plan)
+
+
+
+def test_lowalt_trace_has_uav_fleet():
+    scene = _scene(2.0)
+    sim = Simulation(scene, run_id="trace-uav", trace=True)
+    sim.run()
+    assert sim.state == "stopped" and sim.error is None
+    assert sim.trace is not None
+    snap = sim.trace.snapshot()
+    assert snap["frames"]["uav:fleet"]["values"]["total"] == 4

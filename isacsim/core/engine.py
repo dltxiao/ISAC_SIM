@@ -455,6 +455,7 @@ class Simulation:
                     "phase": u.phase, "battery_pct": round(u.battery_pct, 1),
                     "link_state": u.link_state, "rid_state": u.rid_state,
                     "speed": round(u.speed_mps, 2),
+                    "flags": self.flags.get(u.uav_id, []),
                 })
         snap = self.stats.snapshot()
         snap.update({

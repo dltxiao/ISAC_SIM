@@ -48,8 +48,15 @@
     A8: "NEF/订阅篡改",
     A9: "平台越权/云控注入",
     A10: "跨层隐蔽组合",
+    U1: "GNSS欺骗",
+    U2: "C2越权",
+    U3: "遥测/RID篡改",
+    U4: "身份仿冒",
+    U5: "GNSS+C2复合",
+    U6: "遥测+RID+C2复合",
   };
-  const CAMPAIGN_COLORS = { A1: "#e05a5a", A2: "#f0a93b", A3: "#b07ae0", A4: "#3fc8e0" };
+  const CAMPAIGN_COLORS = { A1: "#e05a5a", A2: "#f0a93b", A3: "#b07ae0", A4: "#3fc8e0",
+    U1: "#61d6a5", U2: "#50b4dc", U3: "#f0a93b", U4: "#b07ae0", U5: "#e05a5a", U6: "#3fc8e0" };
 
   // ---------------------------------------------------------------- utils
   const fmtInt = (n) => (n || 0).toLocaleString("zh-CN");
@@ -270,6 +277,11 @@
       ctx.strokeStyle = "rgba(6,12,18,.85)";
       ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (u.flags && u.flags.length) {
+        ctx.strokeStyle = "#f0a93b";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(sx, sy, 11, 0, Math.PI * 2); ctx.stroke();
+      }
       ctx.fillStyle = "rgba(210,230,245,.9)";
       ctx.font = "10px sans-serif";
       ctx.fillText(`${u.id} · ${Math.round(u.z)}m`, sx + 9, sy - 6);

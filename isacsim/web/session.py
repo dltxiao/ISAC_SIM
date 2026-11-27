@@ -46,7 +46,7 @@ class SessionManager:
             detector = ReferenceDetector(scn)
             sim = Simulation(scn, run_id=run_id, out_dir=out, detector=detector,
                              realtime=True, speed=speed,
-                             trace=(scn.profile == "iov"))
+                             trace=True)
             self.sim = sim
             self.run_dir = out
             self.thread = threading.Thread(target=sim.run, name="isacsim-sim", daemon=True)

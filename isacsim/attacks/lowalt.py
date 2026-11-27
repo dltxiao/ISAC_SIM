@@ -51,6 +51,7 @@ class LowAltCampaign(AttackInstance):
             self.finished = True
             return
         self.victim = uav.uav_id
+        self.spec.params["victim"] = self.victim
         isac = _pick_isac(self.scene)
         self.isac_id = isac.id if isac is not None else ""
 
