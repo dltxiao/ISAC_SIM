@@ -476,6 +476,13 @@ class Simulation:
         })
         if self.airspace is not None:
             snap["airspace"] = {
+                "bounds": {
+                    "xmin": self.scene.airspace.bounds.xmin,
+                    "ymin": self.scene.airspace.bounds.ymin,
+                    "xmax": self.scene.airspace.bounds.xmax,
+                    "ymax": self.scene.airspace.bounds.ymax,
+                    "zmax": self.scene.airspace.bounds.zmax,
+                },
                 "docks": [{"id": d.id, "x": d.x, "y": d.y} for d in self.scene.airspace.docks],
                 "corridors": [{"id": c.id, "waypoints": c.waypoints}
                               for c in self.scene.airspace.corridors],

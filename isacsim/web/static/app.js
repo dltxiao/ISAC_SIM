@@ -120,6 +120,10 @@
       drawCoreOverlay(true);
       return;
     }
+    if (state && state.profile === "lowalt") {
+      drawLowAlt();
+      return;
+    }
     if (!net) {
       if (viewMode === "overlay") drawCoreOverlay(false);
       else drawHint("等待路网数据…");
@@ -186,6 +190,91 @@
         ctx.beginPath(); ctx.arc(sx, sy, 4, 0, Math.PI * 2); ctx.fill();
       }
     }
+  }
+
+
+  // ---- 低空 2.5D：直接按 airspace.bounds 建局部变换，不依赖 SUMO 路网 ----
+  function drawLowAlt() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const air = state.airspace || {};
+    const b = air.bounds || {xmin: 0, ymin: 0, xmax: 2000, ymax: 1500};
+    const pad = 34;
+    const scale = Math.min((w - pad * 2) / Math.max(1, b.xmax - b.xmin),
+                           (h - pad * 2) / Math.max(1, b.ymax - b.ymin));
+    const ox = (w - (b.xmax - b.xmin) * scale) / 2;
+    const oy = (h - (b.ymax - b.ymin) * scale) / 2;
+    const pt = (x, y) => [ox + (x - b.xmin) * scale, oy + (b.ymax - y) * scale];
+    ctx.save();
+    ctx.strokeStyle = "rgba(90,140,170,.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox, oy, (b.xmax - b.xmin) * scale, (b.ymax - b.ymin) * scale);
+
+    for (const c of air.corridors || []) {
+      const wps = c.waypoints || [];
+      if (wps.length < 2) continue;
+      ctx.strokeStyle = "rgba(80,180,220,.35)";
+      ctx.lineWidth = Math.max(4, (c.width_m || 80) * scale);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      for (let i = 0; i < wps.length; i++) {
+        const [sx, sy] = pt(wps[i][0], wps[i][1]);
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+    }
+    for (const g of air.geofences || []) {
+      const poly = g.polygon || [];
+      if (poly.length < 3) continue;
+      ctx.fillStyle = "rgba(224,90,90,.13)";
+      ctx.strokeStyle = "rgba(224,90,90,.7)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      poly.forEach(([x, y], i) => {
+        const [sx, sy] = pt(x, y);
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (const d of air.docks || []) {
+      const [sx, sy] = pt(d.x, d.y);
+      ctx.fillStyle = "#54d18a";
+      ctx.fillRect(sx - 4, sy - 4, 8, 8);
+      ctx.fillStyle = "rgba(180,220,240,.85)";
+      ctx.font = "10px sans-serif";
+      ctx.fillText(d.id, sx + 6, sy + 3);
+    }
+    for (const p of air.delivery_points || []) {
+      const [sx, sy] = pt(p.x, p.y);
+      ctx.strokeStyle = "#f0a93b";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "rgba(240,169,59,.9)";
+      ctx.font = "10px sans-serif";
+      ctx.fillText(p.id, sx + 8, sy + 3);
+    }
+    for (const s of state.infrastructure || []) {
+      const [sx, sy] = pt(s.x, s.y);
+      ctx.strokeStyle = s.kind === "isac" ? "rgba(80,180,220,.35)" : "rgba(120,160,200,.3)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(sx, sy, Math.max(10, (s.range || 500) * scale), 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = s.kind === "isac" ? "#50b4dc" : "#7aa0c8";
+      ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const u of state.uavs || []) {
+      const [sx, sy] = pt(u.x, u.y);
+      const color = u.phase === "EMERGENCY_LAND" ? "#e05a5a"
+        : (u.link_state === "lost" ? "#f0a93b" : "#61d6a5");
+      ctx.fillStyle = color;
+      ctx.strokeStyle = "rgba(6,12,18,.85)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "rgba(210,230,245,.9)";
+      ctx.font = "10px sans-serif";
+      ctx.fillText(`${u.id} · ${Math.round(u.z)}m`, sx + 9, sy - 6);
+    }
+    ctx.restore();
   }
 
   function drawSensors() {
@@ -495,7 +584,12 @@
     setStateBadge(s.state);
     $("simTime").textContent = fmtTime(s.sim_time);
     $("speedLabel").textContent = `${(s.speed || 1).toFixed(1)}×`;
-    $("vehCount").textContent = fmtInt((s.vehicles || []).length);
+    const lowalt = s.profile === "lowalt";
+    $("vehCount").textContent = fmtInt(lowalt ? (s.uavs || []).length : (s.vehicles || []).length);
+    $("vehCount").title = lowalt ? "在线 UAV" : "在线车辆";
+    if ($("vehCount").previousElementSibling) {
+      $("vehCount").previousElementSibling.textContent = lowalt ? "在线 UAV" : "在线车辆";
+    }
     $("ghostCount").textContent = fmtInt((s.ghosts || []).length);
     $("runId").textContent = s.run_id ? `run: ${s.run_id}` : "未启动";
     const running = s.state === "running";
@@ -722,7 +816,7 @@
     seed: 11,
     duration: Number($("durationInput").value || 60),
     speed: Number($("speedSelect").value),
-    scene: "arterial",
+    scene: $("sceneSelect") ? $("sceneSelect").value : "arterial",
   });
   $("btnPause").onclick = () => post("/api/session/pause");
   $("btnResume").onclick = () => post("/api/session/resume");

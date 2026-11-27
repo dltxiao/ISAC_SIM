@@ -12,6 +12,7 @@ import math
 from typing import Any
 
 from ..config import SceneCfg
+from ..core.ids import SpanContext
 
 
 def _layer(entity: str) -> str:
@@ -105,7 +106,11 @@ class LowAltChainBuilder:
             else:
                 chain["status"] = "open"
             payload = self._payload(chain)
-            ctx.emit("chain.event", "CHAIN", f"chain:{chain['chain_id']}", payload)
+            span = SpanContext(trace_id=f"tr-{chain['chain_id']}",
+                               span_id=f"sp-{chain['chain_id']}",
+                               chain_id=chain["chain_id"])
+            ctx.emit("chain.event", "CHAIN", f"chain:{chain['chain_id']}",
+                     payload, span=span)
             chain["_last_n"] = len(chain["stages"])
             chain["_emitted"] = True
             if closing:
