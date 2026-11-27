@@ -238,3 +238,70 @@ def export_graph(run_dir: str | Path, out_dir: str | Path) -> dict[str, Any]:
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
                                        encoding="utf-8")
     return {"out": str(out), "nodes": len(node_ids), "edges": len(edge_type)}
+
+
+def export_graph_sequence(run_dir: str | Path, out_dir: str | Path,
+                          max_frames: int | None = None) -> dict[str, Any]:
+    """导出时序图张量：node_x[T,N,5]、edge_index[T,2,E]、mask。"""
+    import numpy as np
+
+    frames = []
+    for rec in _iter_jsonl(Path(run_dir) / "graph.snapshot.jsonl"):
+        p = rec.get("payload", {})
+        if p.get("nodes"):
+            frames.append(p)
+    if max_frames:
+        frames = frames[-int(max_frames):]
+    if not frames:
+        raise RuntimeError("运行目录没有可用的 graph.snapshot 帧")
+    node_ids = sorted({str(n.get("id", "")) for f in frames for n in f.get("nodes", [])})
+    index = {nid: i for i, nid in enumerate(node_ids)}
+    kinds = sorted({str(n.get("kind", "?")) for f in frames for n in f.get("nodes", [])})
+    layers = sorted({str(n.get("layer", "?")) for f in frames for n in f.get("nodes", [])})
+    edge_types = sorted({str(e.get("kind", "?")) for f in frames for e in f.get("edges", [])})
+    max_edges = max((len(f.get("edges", [])) for f in frames), default=0)
+    n_t, n_n, n_e = len(frames), len(node_ids), max_edges
+    node_x = np.zeros((n_t, n_n, 5), dtype=np.float32)
+    node_mask = np.zeros((n_t, n_n), dtype=np.int8)
+    edge_index = np.full((n_t, 2, n_e), -1, dtype=np.int64)
+    edge_type = np.full((n_t, n_e), -1, dtype=np.int64)
+    edge_weight = np.zeros((n_t, n_e), dtype=np.float32)
+    times = np.zeros(n_t, dtype=np.float32)
+    for ti, f in enumerate(frames):
+        times[ti] = float(f.get("t", 0.0))
+        for n in f.get("nodes", []):
+            ni = index.get(str(n.get("id", "")))
+            if ni is None:
+                continue
+            node_x[ti, ni] = [
+                float(n.get("x", 0.0)), float(n.get("y", 0.0)), float(n.get("z", 0.0)),
+                float(kinds.index(str(n.get("kind", "?")))),
+                float(layers.index(str(n.get("layer", "?")))),
+            ]
+            node_mask[ti, ni] = 1
+        for ei, e in enumerate(f.get("edges", [])[:n_e]):
+            src, dst = index.get(str(e.get("src", ""))), index.get(str(e.get("dst", "")))
+            if src is None or dst is None:
+                continue
+            edge_index[ti, 0, ei], edge_index[ti, 1, ei] = src, dst
+            edge_type[ti, ei] = edge_types.index(str(e.get("kind", "?")))
+            edge_weight[ti, ei] = float(e.get("w", 1.0))
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        out / "graph_seq.npz",
+        node_ids=np.array(node_ids, dtype=object),
+        times=times, node_x=node_x, node_mask=node_mask,
+        edge_index=edge_index, edge_type=edge_type, edge_weight=edge_weight,
+    )
+    manifest = {
+        "schema": "isacsim.lowalt.graphseq/1",
+        "source_run": str(run_dir),
+        "frames": int(n_t), "nodes": int(n_n), "max_edges": int(n_e),
+        "node_kinds": kinds, "node_layers": layers, "edge_kinds": edge_types,
+        "node_feature": ["x", "y", "z", "kind_id", "layer_id"],
+        "generator_version": GENERATOR_VERSION,
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
+                                       encoding="utf-8")
+    return {"out": str(out), "frames": int(n_t), "nodes": int(n_n), "max_edges": int(n_e)}

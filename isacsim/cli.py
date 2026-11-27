@@ -99,6 +99,9 @@ def cmd_export_lowalt(args) -> int:
     if args.format == "graph":
         from .io.adapters.lowalt_dataset import export_graph
         result = export_graph(args.input, args.out)
+    elif args.format == "graph-seq":
+        from .io.adapters.lowalt_dataset import export_graph_sequence
+        result = export_graph_sequence(args.input, args.out)
     else:
         result = export_lowalt(args.input, args.out, window_s=args.window, fmt=args.format)
     _print(result)
@@ -269,7 +272,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--input", required=True, help="运行目录")
     p.add_argument("--out", required=True, help="输出目录")
     p.add_argument("--window", type=float, default=5.0)
-    p.add_argument("--format", choices=["jsonl", "parquet", "graph"], default="jsonl")
+    p.add_argument("--format", choices=["jsonl", "parquet", "graph", "graph-seq"],
+                   default="jsonl")
     p.set_defaults(func=cmd_export_lowalt)
 
     p = sub.add_parser("batch", help="批量生成数据集")

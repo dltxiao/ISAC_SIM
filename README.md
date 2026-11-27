@@ -54,6 +54,8 @@ python3 -m venv .venv
 .venv/bin/python -m isacsim export-lowalt --input out/<run_id> --out out/ds_lowalt --window 5
 # 图快照（NPZ，供 STGNN/原型）
 .venv/bin/python -m isacsim export-lowalt --input out/<run_id> --out out/graph_lowalt --format graph
+# 时序图张量（T×N×F / T×2×E）
+.venv/bin/python -m isacsim export-lowalt --input out/<run_id> --out out/graphseq_lowalt --format graph-seq
 
 # 8. 清理旧 Web 会话（默认只预览，--yes 才删除）
 .venv/bin/python -m isacsim clean --keep 3

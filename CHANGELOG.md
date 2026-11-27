@@ -13,7 +13,7 @@
 - `detect/reference.py` 低空规则：GNSS/遥测/ISAC/RID/C2/证书/链路；
 - `configs/scenes/lowalt_logistics.yaml` 与 `tests/test_lowalt*.py`；
 - 引擎支持 `lowalt` 无 SUMO 启动、`airspace.json`、UAV/空域快照、`state.snapshot`/`chain.event`/`defense.action`；
-- `export-lowalt` 跨层窗口数据集（JSONL/Parquet/图 NPZ）、`batch -c` 低空批量、Web 场景注册；
+- `export-lowalt` 跨层窗口数据集（JSONL/Parquet/图 NPZ/时序图张量）、`batch -c` 低空批量、Web 场景注册；
 - Web 低空 2.5D 基础视图、场景切换、U1–U6 注入选项；`/trace` 的 `uav:fleet` 基础帧；
 - UAV 基线证书/指纹（仅用于 U4 证据）；
 - `mixed` 场景 `state.snapshot` 同时输出车辆（CAM 位置/任务状态）与 UAV；
