@@ -20,6 +20,8 @@ class UtmLayer:
         self._geofence_state: dict[tuple[str, str], str] = {}
         self._last_alert: dict[str, float] = {}
         self._orders: dict[str, str] = {}
+        self._cmd_seq = 0
+        self._last_conflict_cmd: dict[str, float] = {}
 
     # ------------------------------------------------------------------
     def _plan_payload(self, mission, status: str, reason: str = "") -> dict[str, Any]:
@@ -137,6 +139,55 @@ class UtmLayer:
                 "action": "monitor",
                 "horizontal_m": c["horizontal_m"], "vertical_m": c["vertical_m"],
             })
+            self._speed_advisory(ctx, c)
+
+
+
+    def _speed_advisory(self, ctx, c: dict[str, Any]) -> None:
+        """简单 4D 调配：冲突对中选一架，发“保持航路、降速”C2。
+
+        只在前一阶段生效（TTL 8 s），不更改计划/航路；P0 不做完整 4D 航迹重规划。
+        """
+        airspace = getattr(ctx, "airspace", None)
+        if airspace is None:
+            return
+        pair = tuple(sorted((str(c["a"]), str(c["b"]))))
+        key = f"speed:{pair[0]}:{pair[1]}"
+        if ctx.t - self._last_conflict_cmd.get(key, -1e9) < 10.0:
+            return
+        uid = None
+        for cand in pair:
+            u = ctx.uavs.get(cand)
+            if u is not None and u.phase in ("CRUISE", "APPROACH", "RETURN"):
+                uid = cand
+                break
+        if uid is None:
+            return
+        target = airspace.target_of(uid)
+        plan = self.plans_for(uid)
+        if target is None or not plan:
+            return
+        self._last_conflict_cmd[key] = ctx.t
+        self._cmd_seq += 1
+        u = ctx.uavs[uid]
+        speed = max(5.0, min(12.0, u.speed_mps * 0.6))
+        queue = ctx.extras.setdefault("lowalt", {}).setdefault("commands", [])
+        queue.append({
+            "uav_id": uid, "cmd": "goto",
+            "params": {"x": round(target.x, 2), "y": round(target.y, 2),
+                       "z": round(target.z, 2), "speed_mps": round(speed, 2),
+                       "ttl_s": 8.0},
+            "seq": 700000 + self._cmd_seq, "nonce": f"utm-spd-{self._cmd_seq}",
+            "issued_at": round(ctx.t, 3), "issued_by": "utm:UTM-01",
+            "plan_id": plan[0]["plan_id"], "auth_result": "pass",
+            "direction": "ul",
+        })
+        ctx.emit("utm.command", "utm:UTM-01", f"uav:{uid}", {
+            "uav_id": uid, "plan_id": plan[0]["plan_id"], "cmd": "goto",
+            "seq": 700000 + self._cmd_seq, "action": "speed",
+            "reason": "conflict", "peer": pair[1] if pair[0] == uid else pair[0],
+            "speed_mps": round(speed, 2), "issued_by": "utm:UTM-01",
+        })
 
     def _emit_geofence(self, ctx, uav, gf, event: str, plan: dict[str, Any]) -> None:
         ctx.emit("utm.geofence", "utm:UTM-01", f"uav:{uav.uav_id}", {

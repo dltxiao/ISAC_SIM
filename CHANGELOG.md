@@ -17,7 +17,8 @@
 - Web 低空 2.5D 基础视图、场景切换、U1–U6 注入选项；`/trace` 的 `uav:fleet` 基础帧；
 - UAV 基线证书/指纹（仅用于 U4 证据）；
 - `mixed` 场景 `state.snapshot` 同时输出车辆（CAM 位置/任务状态）与 UAV；
-- 非合作目标 `IntruderCfg` 基础航迹、`air_ghost_track` 与 `utm.alert(kind=intruder)`。
+- 非合作目标 `IntruderCfg` 基础航迹、`air_ghost_track` 与 `utm.alert(kind=intruder)`；
+- UTM 冲突简单调速：`utm.command(action=speed)` 经跨 tick 队列下发为 C2，设备侧校验后生效。
 
 ### 说明
 

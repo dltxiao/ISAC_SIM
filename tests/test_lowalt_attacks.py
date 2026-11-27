@@ -39,8 +39,8 @@ def test_u2_device_accepts_but_utm_rejects():
           and str(r.payload.get("issued_by", "")).startswith("atk:")]
     utm = [r.payload for r in records if r.stream == "utm.command"]
     assert c2 and c2[0]["status"] == "pass"
-    assert utm and utm[0]["action"] == "reject"
-    assert utm[0]["reason"] == "outside_corridor"
+    reject = next(p for p in utm if p["action"] == "reject")
+    assert reject["reason"] == "outside_corridor"
     assert any(a.rule == "c2_out_of_plan" for a in det.alerts)
     chains = [r.payload for r in records if r.stream == "chain.event"]
     assert any(p["template"] == "U2" for p in chains)

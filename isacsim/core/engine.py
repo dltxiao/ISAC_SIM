@@ -60,6 +60,9 @@ class Simulation:
         self._started_wall = 0.0
         self._net_json: dict[str, Any] | None = None
         self.last_ctx = None
+        # 跨 tick 的低空队列/隔离状态：UTM/防御在 UavLayer 之后写入，必须保留到
+        # 下一 tick 才不会被新建的 SimContext 丢掉。
+        self._lowalt_extras: dict[str, Any] = {}
 
         from ..attacks.scheduler import AttackScheduler
         from ..layers.auth import AuthLayer
@@ -195,8 +198,9 @@ class Simulation:
             "defense": self.defense_layer,
         }
         ctx.extras["airspace"] = self.airspace
+        ctx.extras["lowalt"] = self._lowalt_extras
         if self.airspace is not None:
-            ctx.extras.setdefault("lowalt", {})["conflicts"] = self.airspace.conflicts()
+            self._lowalt_extras["conflicts"] = self.airspace.conflicts()
         try:
             self.scheduler.tick(ctx)
             if self.trace is not None:

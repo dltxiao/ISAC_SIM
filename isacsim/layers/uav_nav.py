@@ -202,7 +202,8 @@ class UavNavigator:
         cmd = self.active.get(uav_id)
         if cmd is None:
             return
-        if ctx.t - self._active_t.get(uav_id, ctx.t) > 30.0:
+        ttl = float(cmd.params.get("ttl_s", 30.0) or 30.0)
+        if ctx.t - self._active_t.get(uav_id, ctx.t) > ttl:
             self.active.pop(uav_id, None)
             return
         if cmd.cmd == "rtl":
