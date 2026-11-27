@@ -22,10 +22,14 @@ class EdgeLayer:
             nodes.append({"id": f"veh:{v.vid}", "kind": "vehicle", "layer": "edge",
                           "x": round(v.x, 2), "y": round(v.y, 2),
                           "cls": getattr(v, "cls", "car")})
+        for uav in ctx.uavs.values():
+            nodes.append({"id": f"uav:{uav.uav_id}", "kind": "uav", "layer": "air",
+                          "x": round(uav.x, 2), "y": round(uav.y, 2),
+                          "z": round(uav.z, 2), "phase": uav.phase})
         for s in self.scene.sensors:
             nodes.append({"id": f"{s.kind}:{s.id}", "kind": s.kind,
-                          "layer": "ran" if s.kind == "gnb" else "edge",
-                          "x": s.x, "y": s.y})
+                          "layer": "ran" if s.kind in ("gnb", "isac") else "edge",
+                          "x": s.x, "y": s.y, "z": s.z})
 
         edges = []
         for s in self.scene.sensors:
@@ -49,6 +53,21 @@ class EdgeLayer:
         for v in vehicles:
             edges.append({"src": f"veh:{v.vid}", "dst": "net:uu",
                           "kind": "uu", "w": 0.5})
+        uu = ctx.extras.get("layers", {}).get("uu")
+        for uav in ctx.uavs.values():
+            edges.append({"src": f"uav:{uav.uav_id}", "dst": "utm:UTM-01",
+                          "kind": "c2", "w": 0.8})
+            cell = getattr(uu, "serving", {}).get(uav.uav_id) if uu is not None else None
+            if cell is not None:
+                edges.append({"src": f"uav:{uav.uav_id}", "dst": f"gnb:{cell.gnb_id}",
+                              "kind": "uu", "w": 0.5})
+            for s in self.scene.sensors:
+                if s.kind != "isac":
+                    continue
+                d = ((uav.x - s.x) ** 2 + (uav.y - s.y) ** 2 + (uav.z - s.z) ** 2) ** 0.5
+                if d <= s.range_m:
+                    edges.append({"src": f"uav:{uav.uav_id}", "dst": f"isac:{s.id}",
+                                  "kind": "coverage3d", "w": round(1.0 - d / s.range_m, 3)})
 
         core = ctx.extras.get("core") or ctx.extras.get("layers", {}).get("core")
         if core is not None:

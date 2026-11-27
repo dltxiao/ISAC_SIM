@@ -1,0 +1,76 @@
+# 低空物流示范场景：2 个起降场 + 1 条干线航路 + 2 个投放点 + 2 个 ISAC 站 + 2 个 gNB
+# 纯低空 profile 不启动 SUMO；纯原生 3D 后端，固定步长 0.05 s。
+name: lowalt_logistics
+profile: lowalt
+seed: 21
+duration_s: 300
+step_s: 0.05
+world:
+  sumo:
+    enabled: false
+
+airspace:
+  bounds: {xmin: 0, ymin: 0, xmax: 2000, ymax: 1500, zmax: 150}
+  z_datum: ground
+  weather: {wind_speed_mps: 4.0, wind_dir_deg: 225, gust_mps: 1.5, rain_mm_h: 0}
+  docks:
+    - {id: DOCK-01, x: 150, y: 120, z: 0, capacity: 4, charge_kw: 20}
+    - {id: DOCK-02, x: 1450, y: 1100, z: 0, capacity: 4, charge_kw: 20}
+  corridors:
+    - id: C-01
+      width_m: 80
+      z_min_m: 50
+      z_max_m: 120
+      bidirectional: true
+      waypoints: [[240, 180, 60], [520, 340, 80], [760, 520, 90], [1200, 820, 70]]
+  delivery_points:
+    - {id: DP-01, x: 620, y: 520, z: 15, hover_s: 12, payload_kg: 2.5}
+    - {id: DP-02, x: 1100, y: 760, z: 15, hover_s: 12, payload_kg: 2.0}
+  geofences:
+    - id: GF-01
+      type: no_fly
+      polygon: [[1350, 300], [1750, 300], [1750, 650], [1350, 650]]
+      z_min_m: 0
+      z_max_m: 150
+      auth_required: true
+
+uavs:
+  max: 8
+  initial: parked
+  types:
+    - {id: LOGI-M350, cls: multirotor, max_speed_mps: 15, climb_mps: 3, descent_mps: 2.5,
+       rcs_dbsm: -18, rotor_rpm: 5400, blades: 2, battery_wh: 500, payload_kg: 3,
+       reserve_pct: 20, a_max_mps2: 1.5}
+  fleet:
+    - {id: UAV-01, type: LOGI-M350, dock: DOCK-01}
+    - {id: UAV-02, type: LOGI-M350, dock: DOCK-01}
+    - {id: UAV-03, type: LOGI-M350, dock: DOCK-02}
+    - {id: UAV-04, type: LOGI-M350, dock: DOCK-02}
+  missions:
+    - {id: M-001, uav: UAV-01, dock: DOCK-01, corridor: C-01, drop: DP-01, deadline_s: 420}
+    - {id: M-002, uav: UAV-02, dock: DOCK-01, corridor: C-01, drop: DP-02, deadline_s: 480}
+    - {id: M-003, uav: UAV-03, dock: DOCK-02, corridor: C-01, drop: DP-02, deadline_s: 420}
+    - {id: M-004, uav: UAV-04, dock: DOCK-02, corridor: C-01, drop: DP-01, deadline_s: 480}
+
+sensors:
+  - {id: ISAC-01, kind: isac, x: 420, y: 380, z: 40, yaw_deg: 40, fov_deg: 120,
+     el_fov_deg: 60, tilt_deg: 15, range_m: 1600, rate_hz: 10, output_hz: 1,
+     freq_ghz: 4.9, rcs_ref_dbsm: -13}
+  - {id: ISAC-02, kind: isac, x: 900, y: 650, z: 40, yaw_deg: 45, fov_deg: 120,
+     el_fov_deg: 60, tilt_deg: 15, range_m: 1600, rate_hz: 10, output_hz: 1,
+     freq_ghz: 4.9, rcs_ref_dbsm: -13}
+  - {id: GNB-LA1, kind: gnb, x: 350, y: 300, z: 25, yaw_deg: 45, fov_deg: 120,
+     el_fov_deg: 70, range_m: 1800, rate_hz: 10, sensing: false, freq_ghz: 4.9}
+  - {id: GNB-LA2, kind: gnb, x: 1100, y: 850, z: 25, yaw_deg: 225, fov_deg: 120,
+     el_fov_deg: 70, range_m: 1800, rate_hz: 10, sensing: false, freq_ghz: 4.9}
+
+state: {snapshot_hz: 2, window_s: 5, feature_set: v1, normalize: robust}
+chain: {templates: [U1, U2, U3, U4, U5, U6], max_hops: 5, window_s: 10}
+defense: {enabled: true, policy: chain_then_rule, collateral_limit: 3, recovery: auto}
+
+streams:
+  jsonl: true
+  gzip: false
+  parquet: false
+  graph: true
+  lowalt: true

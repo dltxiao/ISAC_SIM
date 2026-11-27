@@ -49,6 +49,8 @@ class SimContext:
     stats: Any
     hooks: HookBus
     vehicles: dict[str, Any] = field(default_factory=dict)
+    uavs: dict[str, Any] = field(default_factory=dict)
+    airspace: Any = None
     sumo: Any = None
     truth: Any = None
     detector: Any = None

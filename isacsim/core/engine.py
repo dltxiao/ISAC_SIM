@@ -72,15 +72,37 @@ class Simulation:
         from ..layers.uu import UuLayer
         from ..layers.v2x import V2XLayer
 
-        self.sensing = SensingLayer(scene)
-        self.v2x = V2XLayer(scene)
+        from ..layers.logistics import LogisticsLayer
+        from ..layers.lowalt_sensing import LowAltSensingLayer
+        from ..layers.lowalt_state import LowAltStateLayer
+        from ..layers.uav import UavLayer
+        from ..layers.uav_nav import UavNavigator
+        from ..layers.utm import UtmLayer
+        from ..world.airspace import AirspaceBackend
+
+        self.profile = scene.profile
+        self.airspace = (AirspaceBackend(scene)
+                         if scene.profile in ("lowalt", "mixed") else None)
+        self.sensing = SensingLayer(scene) if scene.profile in ("iov", "mixed") else None
+        self.v2x = V2XLayer(scene) if scene.profile in ("iov", "mixed") else None
         self.uu = UuLayer(scene)
         self.core = CoreLayer(scene) if scene.core.enabled else None
         self.platform = PlatformLayer(scene) if scene.platform.enabled else None
         self.auth = AuthLayer(scene)
-        self.control = ControlLayer(scene, self.sensing)
-        self.task = TaskLayer(scene)
+        self.control = (ControlLayer(scene, self.sensing)
+                        if scene.profile in ("iov", "mixed") else None)
+        self.task = TaskLayer(scene) if scene.profile in ("iov", "mixed") else None
         self.edge = EdgeLayer(scene)
+        self.lowalt_sensing = (LowAltSensingLayer(scene)
+                               if scene.profile in ("lowalt", "mixed") else None)
+        self.uav_nav = (UavNavigator(scene)
+                        if scene.profile in ("lowalt", "mixed") else None)
+        self.uav = UavLayer(scene) if scene.profile in ("lowalt", "mixed") else None
+        self.utm = UtmLayer(scene) if scene.profile in ("lowalt", "mixed") else None
+        self.logistics = (LogisticsLayer(scene)
+                          if scene.profile in ("lowalt", "mixed") else None)
+        self.state_layer = (LowAltStateLayer(scene)
+                            if scene.profile in ("lowalt", "mixed") else None)
         self.scheduler = AttackScheduler(scene, self.stats, self.truth, scene.seed, self.run_id)
 
         self.trace = None
@@ -94,21 +116,26 @@ class Simulation:
             return
         from ..world.sumo_backend import SumoBackend
 
-        net = self.scene.asset(self.scene.net)
-        route = self.scene.asset(self.scene.route)
-        if not net.exists():
-            raise FileNotFoundError(f"路网不存在：{net}（先运行 scripts/build_net.sh）")
-        if not route.exists():
-            raise FileNotFoundError(f"路径文件不存在：{route}")
-        self.sumo = SumoBackend(net, route, seed=self.scene.seed, step_s=self.scene.step_s,
-                               log_dir=(self.out_dir / "log") if self.out_dir else None)
-        self.sumo.start()
-        self._net_json = self.sumo.net_json()
-        tls_ids = [t["id"] for t in self._net_json.get("traffic_lights", [])]
-        if tls_ids:
-            self.scene.map["signals"] = tls_ids
-        else:
-            self.scene.map.pop("signals", None)
+        need_sumo = (self.scene.profile in ("iov", "mixed")
+                     or (self.scene.profile == "lowalt" and self.scene.world.sumo.enabled))
+        if need_sumo:
+            net = self.scene.asset(self.scene.net)
+            route = self.scene.asset(self.scene.route)
+            if not net.exists():
+                raise FileNotFoundError(f"路网不存在：{net}（先运行 scripts/build_net.sh）")
+            if not route.exists():
+                raise FileNotFoundError(f"路径文件不存在：{route}")
+            self.sumo = SumoBackend(net, route, seed=self.scene.seed, step_s=self.scene.step_s,
+                                    log_dir=(self.out_dir / "log") if self.out_dir else None)
+            self.sumo.start()
+            self._net_json = self.sumo.net_json()
+            tls_ids = [t["id"] for t in self._net_json.get("traffic_lights", [])]
+            if tls_ids:
+                self.scene.map["signals"] = tls_ids
+            else:
+                self.scene.map.pop("signals", None)
+        if self.airspace is not None:
+            self.airspace.start()
         self._started_wall = time.monotonic()
         self.state = "running"
         self.stats.state = "running"
@@ -116,51 +143,84 @@ class Simulation:
             self.out_dir.mkdir(parents=True, exist_ok=True)
             (self.out_dir / "scenario.json").write_text(
                 json.dumps(_scene_dict(self.scene), ensure_ascii=False, indent=2), encoding="utf-8")
-            (self.out_dir / "net.json").write_text(
-                json.dumps(self._net_json, ensure_ascii=False), encoding="utf-8")
+            if self._net_json is not None:
+                (self.out_dir / "net.json").write_text(
+                    json.dumps(self._net_json, ensure_ascii=False), encoding="utf-8")
             (self.out_dir / "map.json").write_text(
                 json.dumps(self.scene.map, ensure_ascii=False, indent=2), encoding="utf-8")
+            if self.airspace is not None:
+                (self.out_dir / "airspace.json").write_text(
+                    json.dumps(self.airspace.airspace_json(), ensure_ascii=False, indent=2),
+                    encoding="utf-8")
 
     # ------------------------------------------------------------------
     def step_once(self) -> bool:
-        if self.sumo is None:
+        if self.sumo is None and self.scene.profile == "iov":
             raise RuntimeError("仿真尚未启动")
         if self.t >= self.scene.duration_s - 1e-9:
             return False
-        if not self.sumo.running:
+        if self.sumo is not None and not self.sumo.running:
             self.error = self.sumo.tail_log() or "SUMO 已退出"
             return False
-        self.sumo.step()
-        vehicles = self.sumo.vehicles()
+        if self.sumo is not None:
+            self.sumo.step()
+        vehicles = self.sumo.vehicles() if self.sumo is not None else {}
+        if self.airspace is not None:
+            self.airspace.step(self.t)
+            uavs = self.airspace.uavs()
+        else:
+            uavs = {}
         ctx = SimContext(
             t=self.t, tick=self.tick, step_s=self.scene.step_s,
             run_id=self.run_id, scene=self.scene, sink=self.sink,
             stats=self.stats, hooks=self.hooks, vehicles=vehicles,
-            sumo=self.sumo, truth=self.truth, detector=self.detector,
-            trace=self.trace,
+            uavs=uavs, airspace=self.airspace, sumo=self.sumo,
+            truth=self.truth, detector=self.detector, trace=self.trace,
         )
         self.last_ctx = ctx
-        ctx.extras["layers"] = {"sensing": self.sensing, "control": self.control,
-                                "v2x": self.v2x, "uu": self.uu,
-                                "core": self.core, "platform": self.platform}
+        ctx.extras["layers"] = {
+            "sensing": self.sensing, "control": self.control,
+            "v2x": self.v2x, "uu": self.uu,
+            "core": self.core, "platform": self.platform,
+            "lowalt_sensing": self.lowalt_sensing, "uav": self.uav,
+            "uav_nav": self.uav_nav, "utm": self.utm,
+            "logistics": self.logistics, "state": self.state_layer,
+        }
+        ctx.extras["airspace"] = self.airspace
         try:
             self.scheduler.tick(ctx)
             if self.trace is not None:
                 self.trace.after_scheduler(ctx)
-            self.sensing.tick(ctx)
-            self.v2x.tick(ctx)
+            if self.sensing is not None:
+                self.sensing.tick(ctx)
+            if self.lowalt_sensing is not None:
+                self.lowalt_sensing.tick(ctx)
+            if self.v2x is not None:
+                self.v2x.tick(ctx)
             self.uu.tick(ctx)
+            if self.uav is not None:
+                self.uav.tick(ctx)
             if self.core is not None:
                 self.core.tick(ctx)
                 if self.trace is not None:
                     self.trace.after_layer("core", ctx)
             self.auth.tick(ctx)
+            if self.utm is not None:
+                self.utm.tick(ctx)
+            if self.logistics is not None:
+                self.logistics.tick(ctx)
             if self.platform is not None:
                 self.platform.tick(ctx)
                 if self.trace is not None:
                     self.trace.after_layer("platform", ctx)
-            self.control.tick(ctx)
-            self.task.tick(ctx)
+            if self.control is not None:
+                self.control.tick(ctx)
+            if self.uav_nav is not None:
+                self.uav_nav.tick(ctx)
+            if self.state_layer is not None:
+                self.state_layer.tick(ctx)
+            if self.task is not None:
+                self.task.tick(ctx)
             if self.scene.streams.graph:
                 self.edge.tick(ctx)
         finally:
@@ -252,7 +312,7 @@ class Simulation:
     def step(self, mode: str = "checkpoint", count: int = 1,
              timeout: float = 5.0) -> dict[str, Any]:
         """从暂停点推进一步；checkpoint 模式由 TraceService 决定停点。"""
-        if self.sumo is None:
+        if self.state == "idle":
             raise RuntimeError("仿真尚未启动")
         if self.state == "running":
             self.pause("step:prepare")
@@ -303,6 +363,8 @@ class Simulation:
         except Exception:            # 收尾失败不能阻断落盘
             pass
         try:
+            if self.airspace is not None:
+                self.airspace.close()
             if self.sumo is not None:
                 self.sumo.close()
         finally:
@@ -371,13 +433,25 @@ class Simulation:
                     "length": v.length, "width": v.width, "cls": v.cls,
                     "flags": self.flags.get(v.vid, []),
                 })
+        uavs = []
+        if self.airspace is not None:
+            for u in self.airspace.uavs().values():
+                uavs.append({
+                    "id": u.uav_id, "mission_id": u.mission_id,
+                    "x": round(u.x, 2), "y": round(u.y, 2), "z": round(u.z, 2),
+                    "phase": u.phase, "battery_pct": round(u.battery_pct, 1),
+                    "link_state": u.link_state, "rid_state": u.rid_state,
+                    "speed": round(u.speed_mps, 2),
+                })
         snap = self.stats.snapshot()
         snap.update({
             "run_id": self.run_id,
+            "profile": self.scene.profile,
             "state": self.state,
             "sim_time": round(self.t, 3),
             "duration_s": self.scene.duration_s,
             "vehicles": vehicles,
+            "uavs": uavs,
             "attack_instances": self.scheduler.snapshot(),
             "truth_events": len(self.truth.events),
             "infrastructure": [
@@ -387,6 +461,20 @@ class Simulation:
             ],
             "ghosts": self._ghosts(),
         })
+        if self.airspace is not None:
+            snap["airspace"] = {
+                "docks": [{"id": d.id, "x": d.x, "y": d.y} for d in self.scene.airspace.docks],
+                "corridors": [{"id": c.id, "waypoints": c.waypoints}
+                              for c in self.scene.airspace.corridors],
+                "delivery_points": [{"id": p.id, "x": p.x, "y": p.y, "z": p.z}
+                                    for p in self.scene.airspace.delivery_points],
+                "geofences": [{"id": g.id, "polygon": g.polygon}
+                              for g in self.scene.airspace.geofences],
+            }
+            snap["lowalt"] = {
+                "conflicts": self.airspace.conflicts(),
+                "state": self.state_layer.snapshot() if self.state_layer is not None else None,
+            }
         if self.core is not None:
             snap["core"] = self.core.snapshot()
         if self.platform is not None:

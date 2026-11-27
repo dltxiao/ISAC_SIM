@@ -1,6 +1,6 @@
 """ISAC-SIM：车联网跨层攻击模拟环境。"""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 SCHEMA_VERSION = "isacsim.record/2"
 GENERATOR_VERSION = f"isacsim-{__version__}"
 
