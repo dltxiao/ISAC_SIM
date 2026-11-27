@@ -1,0 +1,178 @@
+"""把低空运行目录导出为跨层窗口数据集（P0 JSONL，P1 Parquet）。
+
+只读 ``run`` 目录：``state.snapshot`` + ``truth/events.jsonl``；不读检测器
+内部状态，也不把真值写进特征。每个窗口一行，标签来自 truth 的时间区间。
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import math
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+
+from ... import GENERATOR_VERSION, T0_NS
+
+
+def _open(path: Path):
+    return gzip.open(path, "rt", encoding="utf-8") if path.suffix == ".gz" else path.open(encoding="utf-8")
+
+
+def _iter_jsonl(path: Path) -> Iterable[dict[str, Any]]:
+    if not path.exists():
+        return
+    with _open(path) as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                yield json.loads(line)
+
+
+def _flatten(d: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in d.items():
+        key = f"{prefix}{k}" if not prefix else f"{prefix}_{k}"
+        if isinstance(v, dict):
+            out.update(_flatten(v, key))
+        elif isinstance(v, (int, float, bool)) or v is None:
+            out[key] = v
+        elif isinstance(v, str):
+            out[f"{key}__str"] = v
+    return out
+
+
+def _slope(ts: list[float], ys: list[float]) -> float:
+    n = len(ts)
+    if n < 2:
+        return 0.0
+    mt = sum(ts) / n
+    my = sum(ys) / n
+    den = sum((t - mt) ** 2 for t in ts)
+    if den <= 1e-12:
+        return 0.0
+    return sum((t - mt) * (y - my) for t, y in zip(ts, ys)) / den
+
+
+@dataclass
+class WindowRow:
+    entity: str
+    window_start: float
+    window_end: float
+    features: dict[str, float | None] = field(default_factory=dict)
+    categories: dict[str, str] = field(default_factory=dict)
+    label: int = 0
+    campaigns: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entity": self.entity,
+            "window_start": round(self.window_start, 3),
+            "window_end": round(self.window_end, 3),
+            "features": {k: (None if v is None else round(v, 5))
+                         for k, v in self.features.items()},
+            "categories": self.categories,
+            "label": self.label,
+            "campaigns": self.campaigns,
+        }
+
+
+def build_windows(run_dir: str | Path, window_s: float = 5.0) -> list[WindowRow]:
+    run = Path(run_dir)
+    rows = list(_iter_jsonl(run / "state.snapshot.jsonl"))
+    truths = list(_iter_jsonl(run / "truth" / "events.jsonl"))
+    if not rows:
+        return []
+    grouped: dict[str, list[tuple[float, dict[str, Any]]]] = defaultdict(list)
+    for rec in rows:
+        t = (int(rec["ts_ns"]) - T0_NS) / 1e9
+        p = rec.get("payload", {})
+        grouped[p.get("entity", rec.get("entity", "?"))].append((t, _flatten(p)))
+
+    # truth 只用于标签：实体必须出现在 nodes 中（uav:*）。
+    truth_rows = []
+    for ev in truths:
+        nodes = set(ev.get("nodes") or [])
+        truth_rows.append((nodes, float(ev.get("t0", 0.0)),
+                           float(ev.get("t1", 0.0)), str(ev.get("campaign", "?"))))
+
+    out: list[WindowRow] = []
+    for entity, items in sorted(grouped.items()):
+        items.sort(key=lambda x: x[0])
+        t_min, t_max = items[0][0], items[-1][0]
+        start = math.floor(t_min / window_s) * window_s
+        while start <= t_max + 1e-9:
+            end = start + window_s
+            bucket = [x for x in items if start <= x[0] < end]
+            if bucket:
+                feature_names = sorted({k for _, f in bucket for k in f
+                                        if isinstance(f[k], (int, float, bool))})
+                feats: dict[str, float | None] = {}
+                for key in feature_names:
+                    vals = [float(f[key]) for _, f in bucket if isinstance(f.get(key), (int, float, bool))]
+                    miss = sum(1 for _, f in bucket if f.get(key) is None)
+                    if not vals:
+                        feats[key] = None
+                        continue
+                    ts = [t for t, f in bucket if isinstance(f.get(key), (int, float, bool))]
+                    feats[f"{key}_mean"] = sum(vals) / len(vals)
+                    feats[f"{key}_min"] = min(vals)
+                    feats[f"{key}_max"] = max(vals)
+                    feats[f"{key}_slope"] = _slope(ts, vals)
+                    feats[f"{key}_missing_rate"] = miss / max(1, len(bucket))
+                cats: dict[str, str] = {}
+                for _, f in bucket:
+                    for k, v in f.items():
+                        if k.endswith("__str"):
+                            cats[k[:-5]] = v
+                label, camps = 0, []
+                for nodes, t0, t1, camp in truth_rows:
+                    if entity in nodes and not (t1 < start or t0 >= end):
+                        label = 1
+                        if camp not in camps:
+                            camps.append(camp)
+                out.append(WindowRow(entity=entity, window_start=start, window_end=end,
+                                     features=feats, categories=cats,
+                                     label=label, campaigns=camps))
+            start += window_s
+    return out
+
+
+def export_lowalt(run_dir: str | Path, out_dir: str | Path, *,
+                  window_s: float = 5.0, fmt: str = "jsonl") -> dict[str, Any]:
+    rows = build_windows(run_dir, window_s)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    if fmt == "jsonl":
+        path = out / "windows.jsonl"
+        with path.open("w", encoding="utf-8") as fh:
+            for row in rows:
+                fh.write(json.dumps(row.to_dict(), ensure_ascii=False) + "\n")
+    elif fmt == "parquet":
+        try:
+            import pyarrow as pa
+            import pyarrow.parquet as pq
+        except ImportError as exc:  # pragma: no cover
+            raise RuntimeError("fmt=parquet 需要 pyarrow") from exc
+        table = pa.Table.from_pylist([row.to_dict() for row in rows])
+        path = out / "windows.parquet"
+        pq.write_table(table, path)
+    else:
+        raise ValueError("fmt 必须是 jsonl/parquet")
+
+    feature_names = sorted({k for r in rows for k in r.features})
+    manifest = {
+        "schema": "isacsim.lowalt.dataset/1",
+        "source_run": str(run_dir),
+        "window_s": window_s,
+        "rows": len(rows),
+        "label_ratio": round(sum(r.label for r in rows) / max(1, len(rows)), 4),
+        "feature_names": feature_names,
+        "label_source": "truth/events.jsonl",
+        "generator_version": GENERATOR_VERSION,
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
+                                       encoding="utf-8")
+    return {"out": str(out), "rows": len(rows), "features": len(feature_names),
+            "label_ratio": manifest["label_ratio"]}

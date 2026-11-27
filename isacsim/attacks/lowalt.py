@@ -30,6 +30,7 @@ class LowAltCampaign(AttackInstance):
     label = "低空攻击"
     domains = ["perception"]
     evidence = ["sensing.gnss", "uav.telemetry", "uav.c2"]
+    causal_chain: list[str] = []
 
     def __init__(self, spec: AttackSpec, scene: SceneCfg, seed: int, attack_id: str):
         super().__init__(spec, scene, seed, attack_id)
@@ -123,6 +124,7 @@ class LowAltCampaign(AttackInstance):
         ev.params = {"victim": self.victim, "isac": self.isac_id}
         ev.envelope = {"in_envelope": True, "criterion": "lowalt P0"}
         ev.expected_evidence = list(self.evidence)
+        ev.causal_chain = list(self.causal_chain)
         ev.stages = [
             {"name": "注入", "t0": round(self.t0, 2), "t1": round(self.t0 + 1.0, 2)},
             {"name": "跨层观测", "t0": round(self.t0 + 1.0, 2), "t1": round(self.t1, 2)},
@@ -136,6 +138,8 @@ class CampaignU1(LowAltCampaign):
     label = "GNSS欺骗"
     domains = ["gnss", "perception", "task"]
     evidence = ["sensing.gnss", "uav.telemetry", "sensing.radar.track", "utm.alert"]
+    causal_chain = ["sensing.gnss:spoof", "uav.telemetry:offset",
+                    "sensing.radar.track:mismatch", "utm.alert:nav_mismatch"]
 
     def start(self, ctx) -> None:
         super().start(ctx)
@@ -153,6 +157,8 @@ class CampaignU2(LowAltCampaign):
     label = "C2越权指令"
     domains = ["c2", "task", "platform"]
     evidence = ["uav.c2", "utm.command", "uav.mission", "link.c2"]
+    causal_chain = ["uav.c2:inject", "utm.command:reject",
+                    "uav.mission:deviation", "defense.action:hold"]
 
     def start(self, ctx) -> None:
         super().start(ctx)
@@ -180,6 +186,7 @@ class CampaignU3(LowAltCampaign):
     label = "遥测/RID篡改"
     domains = ["device", "rid", "task"]
     evidence = ["uav.telemetry", "uav.rid", "sensing.radar.track", "utm.alert"]
+    causal_chain = ["uav.telemetry:offset", "uav.rid:invalid", "utm.alert:nav_mismatch"]
 
     def start(self, ctx) -> None:
         super().start(ctx)
@@ -196,6 +203,7 @@ class CampaignU4(LowAltCampaign):
     label = "身份仿冒"
     domains = ["auth", "rid", "platform"]
     evidence = ["auth.cert", "auth.fingerprint", "uav.rid", "uav.c2"]
+    causal_chain = ["auth.cert:clone", "auth.fingerprint:clone", "uav.rid:spoof"]
 
     def start(self, ctx) -> None:
         super().start(ctx)
@@ -230,6 +238,8 @@ class CampaignU5(LowAltCampaign):
     label = "GNSS+C2复合"
     domains = ["gnss", "c2", "task", "platform"]
     evidence = ["sensing.gnss", "uav.c2", "utm.command", "uav.mission", "utm.alert"]
+    causal_chain = ["sensing.gnss:spoof", "uav.c2:inject", "utm.command:reject",
+                    "uav.mission:deviation", "defense.action:hold"]
 
     def start(self, ctx) -> None:
         super().start(ctx)
@@ -258,6 +268,8 @@ class CampaignU6(LowAltCampaign):
     label = "遥测+RID+C2复合"
     domains = ["device", "rid", "c2", "auth", "task"]
     evidence = ["uav.telemetry", "uav.rid", "auth.cert", "uav.c2", "utm.command"]
+    causal_chain = ["uav.telemetry:offset", "uav.rid:invalid", "auth.cert:clone",
+                    "uav.c2:inject", "utm.command:reject"]
 
     def start(self, ctx) -> None:
         super().start(ctx)

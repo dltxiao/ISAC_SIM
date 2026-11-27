@@ -100,9 +100,14 @@ class LowAltChainBuilder:
                 continue
             if closing:
                 chain["status"] = "closed"
+            elif chain.get("_emitted"):
+                chain["status"] = "update"
+            else:
+                chain["status"] = "open"
             payload = self._payload(chain)
             ctx.emit("chain.event", "CHAIN", f"chain:{chain['chain_id']}", payload)
             chain["_last_n"] = len(chain["stages"])
+            chain["_emitted"] = True
             if closing:
                 self._chains.pop(uid, None)
 

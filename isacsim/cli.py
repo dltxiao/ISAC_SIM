@@ -87,7 +87,17 @@ def cmd_run(args) -> int:
     snap = sim.snapshot()
     _print({k: snap[k] for k in ("state", "sim_time", "records_total", "bytes_total",
                                  "attacks", "truth_events")})
+    if snap.get("error"):
+        print(f"[isacsim] 运行错误：{snap['error']}")
     print(f"检测时延：{snap.get('detector', {}).get('latency_ms')}")
+    return 0
+
+
+def cmd_export_lowalt(args) -> int:
+    from .io.adapters.lowalt_dataset import export_lowalt
+
+    result = export_lowalt(args.input, args.out, window_s=args.window, fmt=args.format)
+    _print(result)
     return 0
 
 
@@ -98,7 +108,8 @@ def cmd_batch(args) -> int:
     jobs = build_jobs(args.out, attacks=args.attacks, normal=args.normal,
                       types=types, duration=args.duration, amplitude=args.amplitude,
                       split=args.split, streams=not args.no_streams,
-                      seed0=args.seed, ops=not args.no_ops)
+                      seed0=args.seed, ops=not args.no_ops,
+                      config=args.config)
     est = estimate_batch(len(jobs), default_scene(), args.workers)
     print(f"[isacsim] 计划 {len(jobs)} 个场景，{args.workers} 进程；预估 {est}")
     t0 = time.perf_counter()
@@ -250,7 +261,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-detect", action="store_true")
     p.set_defaults(func=cmd_run)
 
+    p = sub.add_parser("export-lowalt", help="导出低空跨层窗口数据集")
+    p.add_argument("--input", required=True, help="运行目录")
+    p.add_argument("--out", required=True, help="输出目录")
+    p.add_argument("--window", type=float, default=5.0)
+    p.add_argument("--format", choices=["jsonl", "parquet"], default="jsonl")
+    p.set_defaults(func=cmd_export_lowalt)
+
     p = sub.add_parser("batch", help="批量生成数据集")
+    p.add_argument("-c", "--config", default=None, help="场景 YAML；缺省为车联网干线")
     p.add_argument("--out", default="out/ds")
     p.add_argument("--attacks", type=int, default=16)
     p.add_argument("--normal", type=int, default=16)

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..config import default_scene
+from ..config import default_scene, load_scene
 from ..core.engine import Simulation
 
 
@@ -23,6 +23,7 @@ class Job:
     streams: bool
     ops: bool = True          # 正常集里的合法运维动作（R5 难负样本）
     step_s: float = 0.05
+    config: str | None = None
 
 
 def _run_one(job: Job) -> dict[str, Any]:
@@ -30,7 +31,8 @@ def _run_one(job: Job) -> dict[str, Any]:
     from ..detect.reference import ReferenceDetector
     from ..core.stats import RunStats
 
-    scene = default_scene(seed=job.seed)
+    scene = load_scene(job.config) if job.config else default_scene(seed=job.seed)
+    scene.seed = job.seed
     scene.duration_s = job.duration
     scene.step_s = job.step_s
     scene.streams.jsonl = job.streams
@@ -48,7 +50,7 @@ def _run_one(job: Job) -> dict[str, Any]:
                                         duration=length, start=start))
     ops_payload: dict[str, Any] = {}
     try:
-        if job.kind == "normal" and job.ops:
+        if job.kind == "normal" and job.ops and scene.profile == "iov":
             # 正常集：在仿真循环里插入合法运维动作（不产生攻击真值）
             from .benign import BenignOps
 
@@ -65,6 +67,7 @@ def _run_one(job: Job) -> dict[str, Any]:
         detector.dump_chains(out / "chains.json")
         (out / "meta.json").write_text(json.dumps({
             "kind": job.kind, "type": job.atype, "seed": job.seed,
+            "profile": scene.profile,
             "duration": job.duration, "amplitude": job.amplitude,
             "split": job.split, "records": sim.stats.records_total,
             "bytes": sim.stats.bytes_total, "truth_events": len(sim.truth.events),
@@ -72,24 +75,26 @@ def _run_one(job: Job) -> dict[str, Any]:
             "benign_ops": ops_payload.get("ops", []),
             "realtime_factor": None,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"run": run_id, "records": sim.stats.records_total,
+    return {"run": run_id, "records": sim.stats.records_total, "profile": scene.profile,
             "truth": len(sim.truth.events), "alerts": len(detector.alerts)}
 
 
 def build_jobs(out: str, *, attacks: int, normal: int, types: list[str],
                duration: float, amplitude: float, split: str,
-               streams: bool, seed0: int = 1, ops: bool = True) -> list[Job]:
+               streams: bool, seed0: int = 1, ops: bool = True,
+               config: str | None = None) -> list[Job]:
     jobs: list[Job] = []
     n_types = max(1, len(types))
     for i in range(attacks):
         jobs.append(Job(out=out, seed=seed0 + i, kind="attack",
                         atype=types[i % n_types], duration=duration,
-                        amplitude=amplitude, split=split, streams=streams))
+                        amplitude=amplitude, split=split, streams=streams,
+                        config=config))
     for i in range(normal):
         # 与攻击同一段 seed（配对），不再用 100_000 起的另一段
         jobs.append(Job(out=out, seed=seed0 + i, kind="normal",
                         atype=None, duration=duration, amplitude=amplitude,
-                        split=split, streams=streams, ops=ops))
+                        split=split, streams=streams, ops=ops, config=config))
     return jobs
 
 

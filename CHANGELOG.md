@@ -12,7 +12,8 @@
 - `attacks/lowalt.py`：U1–U6 与复合攻击，truth 含节点/域/包络/阶段/预期证据；
 - `detect/reference.py` 低空规则：GNSS/遥测/ISAC/RID/C2/证书/链路；
 - `configs/scenes/lowalt_logistics.yaml` 与 `tests/test_lowalt*.py`；
-- 引擎支持 `lowalt` 无 SUMO 启动、`airspace.json`、UAV/空域快照、`state.snapshot`/`chain.event`/`defense.action`。
+- 引擎支持 `lowalt` 无 SUMO 启动、`airspace.json`、UAV/空域快照、`state.snapshot`/`chain.event`/`defense.action`；
+- `export-lowalt` 跨层窗口数据集（JSONL/Parquet）、`batch -c` 低空批量、Web 场景注册。
 
 ### 说明
 

@@ -86,10 +86,9 @@ class ReferenceDetector:
         elif stream == "sensing.gnss":
             nid = p.get("node_id", rec.entity)
             self._gnss[nid] = (self.t, float(p.get("x", 0.0)), float(p.get("y", 0.0)))
-            if nid.startswith("UAV-"):
-                self._uav_gnss[nid] = (self.t, float(p.get("x", 0.0)),
-                                       float(p.get("y", 0.0)),
-                                       float(p.get("z", p.get("alt_m", 0.0))))
+            self._uav_gnss[nid] = (self.t, float(p.get("x", 0.0)),
+                                   float(p.get("y", 0.0)),
+                                   float(p.get("z", p.get("alt_m", 0.0))))
         elif stream == "link.metrics":
             self._on_link(rec, p)
         elif stream == "control.command":

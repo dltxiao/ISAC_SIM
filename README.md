@@ -45,10 +45,15 @@ python3 -m venv .venv
 
 # 6. 批量生成并评估
 .venv/bin/python -m isacsim batch --out out/ds --attacks 300 --normal 300 --duration 15 --workers 16 --no-streams
+# 低空批量（U1–U6）
+.venv/bin/python -m isacsim batch -c configs/scenes/lowalt_logistics.yaml --out out/ds_la --attacks 60 --normal 60 --types U1,U2,U3,U4,U5,U6 --duration 30 --workers 8
 # 正常集默认注入 9 类合法运维动作；--no-ops 可关掉（旧口径）
 .venv/bin/python -m isacsim eval --runs out/ds
 
-# 7. 清理旧 Web 会话（默认只预览，--yes 才删除）
+# 7. 导出低空跨层窗口（供原型/模型消费）
+.venv/bin/python -m isacsim export-lowalt --input out/<run_id> --out out/ds_lowalt --window 5
+
+# 8. 清理旧 Web 会话（默认只预览，--yes 才删除）
 .venv/bin/python -m isacsim clean --keep 3
 ```
 
@@ -80,7 +85,7 @@ Web 控制台启动后，打开 **`http://127.0.0.1:8080/trace`**（或点主控
 | `isacsim/layers/utm.py` / `logistics.py` | 飞行计划/围栏/冲突；订单/投放 |
 | `isacsim/layers/lowalt_state.py` / `lowalt_chain.py` / `lowalt_defense.py` | 三层状态、链、分层防御 |
 | `isacsim/layers/platform/` | API/IAM/订阅/Ingest/云控/审计，输出 `app.*` 流 |
-| `isacsim/attacks/` | A1–A10 跨层剧本 + 8 类单体原语 + 运行时调度器 |
+| `isacsim/attacks/` | A1–A10/U1–U6 跨层剧本 + 8 类单体原语 + 运行时调度器 |
 | `isacsim/truth/` | 事件级真值（与检测隔离） |
 | `isacsim/detect/` | 参考检测器（分域规则 + 跨层关联）+ 告警级链构建器 |
 | `isacsim/eval/` | 告警聚类、事件匹配、Wilson 置信区间、链级指标、Markdown 报表 |
