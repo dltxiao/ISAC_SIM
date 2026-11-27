@@ -52,6 +52,8 @@ python3 -m venv .venv
 
 # 7. 导出低空跨层窗口（供原型/模型消费）
 .venv/bin/python -m isacsim export-lowalt --input out/<run_id> --out out/ds_lowalt --window 5
+# 图快照（NPZ，供 STGNN/原型）
+.venv/bin/python -m isacsim export-lowalt --input out/<run_id> --out out/graph_lowalt --format graph
 
 # 8. 清理旧 Web 会话（默认只预览，--yes 才删除）
 .venv/bin/python -m isacsim clean --keep 3

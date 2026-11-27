@@ -54,6 +54,7 @@ class V2XLayer:
         self.denm_times: deque = deque(maxlen=4096)   # 最近发出的 DENM 时间（算真实负载）
         self.extra_load = 0.0
         self._tls_state: str = ""
+        self.last_cam: dict[str, dict[str, Any]] = {}
 
     # ------------------------------------------------------------------
     def _channel(self, ctx, equipped_speed: float, extra_load: float,
@@ -183,7 +184,7 @@ class V2XLayer:
             self._msg_id[v.vid] += 1
             lost = bool(self.rng.random() < self.per)
             delay = max(0.5, self.delay_ms + float(self.rng.normal(0.0, 0.6)))
-            ctx.emit("v2x.cam", v.vid, f"veh:{v.vid}", {
+            out = ctx.emit("v2x.cam", v.vid, f"veh:{v.vid}", {
                 "sender_pseudo": v.vid,
                 "pseudonym": f"PN-{v.vid}",
                 "msg_id": self._msg_id[v.vid],
@@ -199,6 +200,8 @@ class V2XLayer:
                 "lost": lost,
                 "cbr": round(self.cbr, 3),
             })
+            if out is not None:
+                self.last_cam[v.vid] = out
 
         # CPM：RSU 10 Hz 广播目标列表摘要
         if int(round(t * 10)) != int(round((t - step) * 10)):

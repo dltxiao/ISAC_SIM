@@ -176,3 +176,65 @@ def export_lowalt(run_dir: str | Path, out_dir: str | Path, *,
                                        encoding="utf-8")
     return {"out": str(out), "rows": len(rows), "features": len(feature_names),
             "label_ratio": manifest["label_ratio"]}
+
+
+def export_graph(run_dir: str | Path, out_dir: str | Path) -> dict[str, Any]:
+    """导出最近一帧 graph.snapshot 的节点特征/边索引（NPZ）。"""
+    run = Path(run_dir)
+    last = None
+    for rec in _iter_jsonl(run / "graph.snapshot.jsonl"):
+        last = rec
+    if last is None:
+        raise RuntimeError("运行目录没有 graph.snapshot.jsonl")
+    payload = last.get("payload", {})
+    nodes = payload.get("nodes") or []
+    edges = payload.get("edges") or []
+    node_ids = [str(n.get("id", "")) for n in nodes]
+    index = {nid: i for i, nid in enumerate(node_ids)}
+    kinds = sorted({str(n.get("kind", "?")) for n in nodes})
+    layers = sorted({str(n.get("layer", "?")) for n in nodes})
+    edge_types = sorted({str(e.get("kind", "?")) for e in edges})
+    node_x = []
+    for n in nodes:
+        node_x.append([
+            float(n.get("x", 0.0)), float(n.get("y", 0.0)), float(n.get("z", 0.0)),
+            float(kinds.index(str(n.get("kind", "?")))),
+            float(layers.index(str(n.get("layer", "?")))),
+        ])
+    edge_index = [[], []]
+    edge_type = []
+    edge_w = []
+    for e in edges:
+        src, dst = index.get(str(e.get("src", ""))), index.get(str(e.get("dst", "")))
+        if src is None or dst is None:
+            continue
+        edge_index[0].append(src)
+        edge_index[1].append(dst)
+        edge_type.append(edge_types.index(str(e.get("kind", "?"))))
+        edge_w.append(float(e.get("w", 1.0)))
+    try:
+        import numpy as np
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError("图导出需要 numpy") from exc
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        out / "graph.npz",
+        node_ids=np.array(node_ids, dtype=object),
+        node_x=np.asarray(node_x, dtype=np.float32).reshape(len(node_ids), 5),
+        edge_index=np.asarray(edge_index, dtype=np.int64).reshape(2, len(edge_type)),
+        edge_type=np.asarray(edge_type, dtype=np.int64),
+        edge_weight=np.asarray(edge_w, dtype=np.float32),
+    )
+    manifest = {
+        "schema": "isacsim.lowalt.graph/1",
+        "source_run": str(run_dir),
+        "t": payload.get("t"),
+        "nodes": len(node_ids), "edges": len(edge_type),
+        "node_kinds": kinds, "node_layers": layers, "edge_kinds": edge_types,
+        "node_feature": ["x", "y", "z", "kind_id", "layer_id"],
+        "generator_version": GENERATOR_VERSION,
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
+                                       encoding="utf-8")
+    return {"out": str(out), "nodes": len(node_ids), "edges": len(edge_type)}

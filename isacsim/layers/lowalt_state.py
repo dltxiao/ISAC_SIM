@@ -112,6 +112,67 @@ class LowAltStateLayer:
                 "seq": self.seq,
             }
             ctx.emit("state.snapshot", "STATE", f"uav:{uav_id}", payload)
+
+        if self.scene.profile == "mixed" and ctx.vehicles:
+            v2x = layers.get("v2x")
+            task_layer = layers.get("task")
+            for vid, v in sorted(ctx.vehicles.items()):
+                cam = getattr(v2x, "last_cam", {}).get(vid) if v2x is not None else None
+                task = getattr(task_layer, "last_state", {}).get(vid) if task_layer is not None else None
+                gnb = getattr(uu, "attached", {}).get(vid) if uu is not None else None
+                missing = []
+                if cam is None:
+                    missing.append("device")
+                if gnb is None:
+                    missing.append("network")
+                if task is None:
+                    missing.append("task")
+                device = {
+                    "x": cam.get("posx") if cam else None,
+                    "y": cam.get("posy") if cam else None,
+                    "z": 0.0 if cam else None,
+                    "alt_agl_m": 0.0 if cam else None,
+                    "vx": cam.get("spdx") if cam else None,
+                    "vy": cam.get("spdy") if cam else None,
+                    "vz": 0.0 if cam else None,
+                    "heading_deg": cam.get("heading_deg") if cam else None,
+                    "battery_pct": None,
+                    "phase": "driving" if cam else None,
+                    "flight_mode": None,
+                    "link_state": "ok" if cam and not cam.get("lost") else ("lost" if cam else None),
+                    "rid_state": None,
+                    "payload_kg": None,
+                    "energy_wh": None,
+                }
+                network = {
+                    "cell_id": f"{gnb}-CELL" if gnb else None,
+                    "rsrp_dbm": None, "sinr_db": None, "rtt_ms": None,
+                    "jitter_ms": None, "loss": None, "qos_5qi": None,
+                    "ul_kbps": None, "dl_kbps": None,
+                    "session_state": "connected" if gnb else "idle",
+                    "signaling_rate": 0.0, "serving_pci": None, "handover": False,
+                }
+                task_payload = {
+                    "mission_id": task.get("task_id") if task else None,
+                    "phase": task.get("phase") if task else None,
+                    "waypoint_idx": task.get("waypoint_idx") if task else None,
+                    "deviation_m": task.get("deviation_m") if task else None,
+                    "cross_track_m": None,
+                    "along_track_m": None,
+                    "deadline_s": task.get("deadline_s") if task else None,
+                    "progress": None,
+                    "delivery_status": None,
+                }
+                source_count = sum(x is not None for x in (cam, gnb, task))
+                ctx.emit("state.snapshot", "STATE", f"veh:{vid}", {
+                    "entity": f"veh:{vid}", "entity_kind": "vehicle",
+                    "layer_mask": ["device", "network", "task"],
+                    "device": device, "network": network, "task": task_payload,
+                    "quality": {"source_count": source_count,
+                                "age_ms": 0.0 if cam is not None else None,
+                                "missing": missing},
+                    "seq": self.seq,
+                })
         self.seq += 1
 
     def snapshot(self) -> dict[str, Any]:

@@ -191,7 +191,8 @@ class Simulation:
             "lowalt_sensing": self.lowalt_sensing, "uav": self.uav,
             "uav_nav": self.uav_nav, "utm": self.utm,
             "logistics": self.logistics, "state": self.state_layer,
-            "chain": self.chain_layer, "defense": self.defense_layer,
+            "task": self.task, "chain": self.chain_layer,
+            "defense": self.defense_layer,
         }
         ctx.extras["airspace"] = self.airspace
         if self.airspace is not None:
