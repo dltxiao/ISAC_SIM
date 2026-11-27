@@ -45,6 +45,7 @@ class LowAltChainBuilder:
         self._cursor = 0
         self._chains: dict[str, dict[str, Any]] = {}
         self._last_emit: dict[str, float] = {}
+        self._closed: list[dict[str, Any]] = []
         self._seq = 0
 
     def tick(self, ctx) -> None:
@@ -114,6 +115,7 @@ class LowAltChainBuilder:
             chain["_last_n"] = len(chain["stages"])
             chain["_emitted"] = True
             if closing:
+                self._closed.append(payload)
                 self._chains.pop(uid, None)
 
     def _payload(self, chain: dict[str, Any]) -> dict[str, Any]:
@@ -136,6 +138,10 @@ class LowAltChainBuilder:
             "confidence": round(conf, 3),
         }
 
+    def export_chains(self) -> list[dict[str, Any]]:
+        """批量/CLI 的最终链列表：已关闭 + 仍打开的当前链。"""
+        return list(self._closed) + [self._payload(c) for c in self._chains.values()]
+
     def snapshot(self) -> dict[str, Any]:
-        return {"open": len(self._chains), "seq": self._seq,
+        return {"open": len(self._chains), "closed": len(self._closed), "seq": self._seq,
                 "chains": [self._payload(c) for c in self._chains.values()]}

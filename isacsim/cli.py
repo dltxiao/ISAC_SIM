@@ -84,12 +84,24 @@ def cmd_run(args) -> int:
     if detector is not None:
         detector.dump(out / "alerts.jsonl")
         detector.dump_chains(out / "chains.json")
+    if sim.chain_layer is not None:
+        (out / "chains.json").write_text(
+            json.dumps(sim.chain_layer.export_chains(), ensure_ascii=False, indent=2),
+            encoding="utf-8")
     snap = sim.snapshot()
     _print({k: snap[k] for k in ("state", "sim_time", "records_total", "bytes_total",
                                  "attacks", "truth_events")})
     if snap.get("error"):
         print(f"[isacsim] 运行错误：{snap['error']}")
     print(f"检测时延：{snap.get('detector', {}).get('latency_ms')}")
+    (out / "meta.json").write_text(json.dumps({
+        "kind": "run", "type": args.attack, "profile": scene.profile,
+        "seed": scene.seed, "duration": scene.duration_s,
+        "records": snap.get("records_total", 0),
+        "bytes": snap.get("bytes_total", 0),
+        "truth_events": snap.get("truth_events", 0),
+        "alerts": len(detector.alerts) if detector is not None else 0,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0
 
 

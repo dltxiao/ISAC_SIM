@@ -65,6 +65,10 @@ def _run_one(job: Job) -> dict[str, Any]:
         sim.stop()
         detector.dump(out / "alerts.jsonl")
         detector.dump_chains(out / "chains.json")
+        if sim.chain_layer is not None:
+            (out / "chains.json").write_text(
+                json.dumps(sim.chain_layer.export_chains(), ensure_ascii=False, indent=2),
+                encoding="utf-8")
         (out / "meta.json").write_text(json.dumps({
             "kind": job.kind, "type": job.atype, "seed": job.seed,
             "profile": scene.profile,

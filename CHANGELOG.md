@@ -19,7 +19,8 @@
 - `mixed` 场景 `state.snapshot` 同时输出车辆（CAM 位置/任务状态）与 UAV；
 - 非合作目标 `IntruderCfg` 基础航迹、`air_ghost_track` 与 `utm.alert(kind=intruder)`；
 - UTM 冲突简单调速：`utm.command(action=speed)` 经跨 tick 队列下发为 C2，设备侧校验后生效；
-- ISAC 低仰角杂波/鸟 objects（`clutter_rate/bird_rate`，只进 objects，不生成攻击航迹）。
+- ISAC 低仰角杂波/鸟 objects（`clutter_rate/bird_rate`，只进 objects，不生成攻击航迹）；
+- 低空 `chains.json` 改由 `LowAltChainBuilder.export_chains()` 生成（模板/根因/阶段），`run` 增加 `meta.json` 供 `eval` 直接消费。
 
 ### 说明
 
