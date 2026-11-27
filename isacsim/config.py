@@ -36,6 +36,8 @@ class SensorCfg:
     freq_ghz: float = 3.5
     rcs_ref_dbsm: float = -13.0
     output_hz: float | None = None   # 对外航迹率；None=rate_hz
+    clutter_rate: float = 0.0       # 每输出帧的杂波目标数（Poisson 均值）
+    bird_rate: float = 0.0          # 每输出帧的鸟目标数（Poisson 均值）
 
     def __post_init__(self) -> None:
         if self.rate_hz <= 0:
@@ -50,6 +52,8 @@ class SensorCfg:
             raise ConfigError(f"传感器 {self.id} 的 tilt_deg 必须在 [-90,90] 内")
         if self.freq_ghz <= 0:
             raise ConfigError(f"传感器 {self.id} 的 freq_ghz 必须为正")
+        if self.clutter_rate < 0 or self.bird_rate < 0:
+            raise ConfigError(f"传感器 {self.id} 的 clutter_rate/bird_rate 不能为负")
         if self.output_hz is not None:
             if self.output_hz <= 0:
                 raise ConfigError(f"传感器 {self.id} 的 output_hz 必须为正")

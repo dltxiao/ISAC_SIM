@@ -55,10 +55,10 @@ uavs:
 sensors:
   - {id: ISAC-01, kind: isac, x: 420, y: 380, z: 40, yaw_deg: 40, fov_deg: 120,
      el_fov_deg: 60, tilt_deg: 15, range_m: 1600, rate_hz: 10, output_hz: 1,
-     freq_ghz: 4.9, rcs_ref_dbsm: -13}
+     freq_ghz: 4.9, rcs_ref_dbsm: -13, clutter_rate: 0.4, bird_rate: 0.1}
   - {id: ISAC-02, kind: isac, x: 900, y: 650, z: 40, yaw_deg: 45, fov_deg: 120,
      el_fov_deg: 60, tilt_deg: 15, range_m: 1600, rate_hz: 10, output_hz: 1,
-     freq_ghz: 4.9, rcs_ref_dbsm: -13}
+     freq_ghz: 4.9, rcs_ref_dbsm: -13, clutter_rate: 0.4, bird_rate: 0.1}
   - {id: GNB-LA1, kind: gnb, x: 350, y: 300, z: 25, yaw_deg: 45, fov_deg: 120,
      el_fov_deg: 70, range_m: 1800, rate_hz: 10, sensing: false, freq_ghz: 4.9}
   - {id: GNB-LA2, kind: gnb, x: 1100, y: 850, z: 25, yaw_deg: 225, fov_deg: 120,

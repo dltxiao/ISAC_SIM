@@ -236,6 +236,45 @@ class LowAltSensingLayer:
             "detect_ts_ns": int(round(detect_t * 1e9)),
         }
 
+    def _clutter_objects(self, sensor: SensorCfg, frame_seq: int, rng) -> tuple[list[dict[str, Any]], int, int]:
+        """低仰角杂波与鸟：只进入 objects，不生成 UAV 航迹/身份。"""
+        out: list[dict[str, Any]] = []
+        n_clutter = int(rng.poisson(sensor.clutter_rate)) if sensor.clutter_rate > 0 else 0
+        n_bird = int(rng.poisson(sensor.bird_rate)) if sensor.bird_rate > 0 else 0
+        for i in range(n_clutter):
+            r = float(rng.uniform(30.0, min(sensor.range_m, 500.0)))
+            az = float(rng.uniform(-sensor.fov_deg / 2.0, sensor.fov_deg / 2.0))
+            h = math.radians(sensor.yaw_deg + az)
+            x = sensor.x + r * math.cos(h)
+            y = sensor.y + r * math.sin(h)
+            out.append({
+                "entity": f"clutter:{sensor.id}:{frame_seq}:{i}",
+                "object_id": f"CLT-{sensor.id}-{frame_seq}-{i}",
+                "cls": "clutter", "target_kind": "clutter",
+                "x": round(x, 2), "y": round(y, 2), "z": round(float(rng.uniform(0.0, 5.0)), 2),
+                "alt_agl_m": round(float(rng.uniform(0.0, 5.0)), 2),
+                "vx": 0.0, "vy": 0.0, "rcs_dbsm": -30.0,
+                "micro_doppler_hz": 0.0, "term_id": None, "confidence": 0.1,
+            })
+        for i in range(n_bird):
+            r = float(rng.uniform(50.0, min(sensor.range_m, 600.0)))
+            az = float(rng.uniform(-sensor.fov_deg / 2.0, sensor.fov_deg / 2.0))
+            h = math.radians(sensor.yaw_deg + az)
+            x = sensor.x + r * math.cos(h)
+            y = sensor.y + r * math.sin(h)
+            vx, vy = float(rng.uniform(-8.0, 8.0)), float(rng.uniform(-8.0, 8.0))
+            out.append({
+                "entity": f"bird:{sensor.id}:{frame_seq}:{i}",
+                "object_id": f"BRD-{sensor.id}-{frame_seq}-{i}",
+                "cls": "bird", "target_kind": "bird",
+                "x": round(x, 2), "y": round(y, 2),
+                "z": round(float(rng.uniform(20.0, 80.0)), 2),
+                "alt_agl_m": round(float(rng.uniform(20.0, 80.0)), 2),
+                "vx": round(vx, 2), "vy": round(vy, 2), "rcs_dbsm": -30.0,
+                "micro_doppler_hz": 0.0, "term_id": None, "confidence": 0.2,
+            })
+        return out, n_bird, n_clutter
+
     def _objects_entry(self, uav, obs, tr: Track) -> dict[str, Any]:
         return {
             "entity": f"uav:{uav.uav_id}",
@@ -315,11 +354,15 @@ class LowAltSensingLayer:
                     detect_t=detect_t,
                 ))
 
+            extra, n_bird, n_clutter = self._clutter_objects(sensor, frame_seq, rng)
+            objects.extend(extra)
             self.last_objects[sensor.id] = objects
             frame_payload = {
                 "sensor_id": sensor.id, "coverage_id": sensor.coverage_id,
                 "frame_seq": frame_seq, "source_kind": "isac",
-                "object_count": len(objects), "air_count": len(objects),
+                "object_count": len(objects),
+                "air_count": sum(1 for o in objects if o.get("target_kind") == "air"),
+                "bird_count": n_bird, "clutter_count": n_clutter,
                 "ground_count": 0,
                 "clock_offset_ms": sensor.offset_ms, "drift_ppm": sensor.drift_ppm,
             }

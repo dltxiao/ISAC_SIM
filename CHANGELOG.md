@@ -18,7 +18,8 @@
 - UAV 基线证书/指纹（仅用于 U4 证据）；
 - `mixed` 场景 `state.snapshot` 同时输出车辆（CAM 位置/任务状态）与 UAV；
 - 非合作目标 `IntruderCfg` 基础航迹、`air_ghost_track` 与 `utm.alert(kind=intruder)`；
-- UTM 冲突简单调速：`utm.command(action=speed)` 经跨 tick 队列下发为 C2，设备侧校验后生效。
+- UTM 冲突简单调速：`utm.command(action=speed)` 经跨 tick 队列下发为 C2，设备侧校验后生效；
+- ISAC 低仰角杂波/鸟 objects（`clutter_rate/bird_rate`，只进 objects，不生成攻击航迹）。
 
 ### 说明
 
