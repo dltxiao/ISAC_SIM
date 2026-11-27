@@ -257,6 +257,10 @@ class IntruderCfg:
     rcs_dbsm: float = -18.0
     rid: bool = False
 
+    def __post_init__(self) -> None:
+        if self.speed_mps < 0:
+            raise ConfigError(f"非合作目标 {self.id} 的 speed_mps 不能为负")
+
 
 @dataclass
 class UavTypeCfg:
@@ -458,6 +462,13 @@ class SceneCfg:
             for x, y, z in c.waypoints:
                 if not (b.xmin <= x <= b.xmax and b.ymin <= y <= b.ymax and 0 <= z <= b.zmax):
                     raise ConfigError(f"corridor {c.id} 的航路点超出空域")
+        intruder_ids: set[str] = set()
+        for i in air.intruders:
+            if i.id in intruder_ids:
+                raise ConfigError(f"intruder id 重复：{i.id}")
+            intruder_ids.add(i.id)
+            if not (b.xmin <= i.x <= b.xmax and b.ymin <= i.y <= b.ymax and 0 <= i.z <= b.zmax):
+                raise ConfigError(f"intruder {i.id} 不在空域内")
         for d in air.delivery_points:
             if not (b.xmin <= d.x <= b.xmax and b.ymin <= d.y <= b.ymax and d.z <= b.zmax):
                 raise ConfigError(f"delivery_point {d.id} 不在空域内")

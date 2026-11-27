@@ -54,6 +54,24 @@ class UavState:
 
 
 @dataclass(slots=True)
+class IntruderState:
+    """非合作目标：无 C2/RID，仅作为 ISAC 真值/监管告警源。"""
+    uav_id: str
+    x: float
+    y: float
+    z: float
+    vx: float
+    vy: float
+    vz: float
+    heading_deg: float
+    rcs_dbsm: float
+    rid: bool = False
+    target_cls: str = "intruder"
+    cooperative: bool = False
+    seq: int = 0
+
+
+@dataclass(slots=True)
 class Setpoint:
     target_x: float | None = None
     target_y: float | None = None
@@ -157,6 +175,7 @@ class AirspaceBackend:
         self._drops: dict[str, DeliveryPointCfg] = {d.id: d for d in self.cfg.delivery_points}
         self._fences: dict[str, GeofenceCfg] = {g.id: g for g in self.cfg.geofences}
         self._conflicts: list[dict[str, Any]] = []
+        self._intruders: dict[str, IntruderState] = {}
 
     # ------------------------------------------------------------------
     def start(self) -> None:
@@ -201,6 +220,17 @@ class AirspaceBackend:
                 phase_t0=self.t, rng=rng_for(self.scene.seed, f"airspace:{uav_id}"),
                 last_target=(x, y, z0),
             )
+        for cfg in self.cfg.intruders:
+            if cfg.id in self._intruders:
+                raise ConfigError(f"非合作目标 id 重复：{cfg.id}")
+            h = math.radians(cfg.heading_deg)
+            self._intruders[cfg.id] = IntruderState(
+                uav_id=cfg.id, x=cfg.x, y=cfg.y, z=cfg.z,
+                vx=math.cos(h) * cfg.speed_mps,
+                vy=math.sin(h) * cfg.speed_mps, vz=0.0,
+                heading_deg=cfg.heading_deg, rcs_dbsm=cfg.rcs_dbsm,
+                rid=cfg.rid,
+            )
         self.started = True
 
     def close(self) -> None:
@@ -233,6 +263,9 @@ class AirspaceBackend:
 
     def runtime(self, uav_id: str) -> UavRuntime | None:
         return self._runtimes.get(uav_id)
+
+    def intruders(self) -> dict[str, IntruderState]:
+        return {k: v for k, v in self._intruders.items()}
 
     def docks(self) -> dict[str, DockCfg]:
         return dict(self._docks)
@@ -307,6 +340,20 @@ class AirspaceBackend:
             self._safety(rt)
             rt.state.t = self.t
             rt.state.seq += 1
+        for intr in self._intruders.values():
+            intr.x += intr.vx * dt
+            intr.y += intr.vy * dt
+            intr.z += intr.vz * dt
+            b = self.cfg.bounds
+            if intr.x < b.xmin or intr.x > b.xmax:
+                intr.vx = -intr.vx
+                intr.x = min(b.xmax, max(b.xmin, intr.x))
+                intr.heading_deg = math.degrees(math.atan2(intr.vy, intr.vx)) % 360.0
+            if intr.y < b.ymin or intr.y > b.ymax:
+                intr.vy = -intr.vy
+                intr.y = min(b.ymax, max(b.ymin, intr.y))
+                intr.heading_deg = math.degrees(math.atan2(intr.vy, intr.vx)) % 360.0
+            intr.seq += 1
         self._conflicts = self._find_conflicts()
 
     # ------------------------------------------------------------------
@@ -609,4 +656,7 @@ class AirspaceBackend:
             "buildings": [{"id": b.id, "x": b.x, "y": b.y, "w": b.w,
                            "d": b.d, "h": b.h, "yaw_deg": b.yaw_deg}
                           for b in self.cfg.buildings],
+            "intruders": [{"id": i.uav_id, "x": i.x, "y": i.y, "z": i.z,
+                           "rcs_dbsm": i.rcs_dbsm, "rid": i.rid}
+                          for i in self._intruders.values()],
         }

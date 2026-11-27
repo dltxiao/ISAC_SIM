@@ -372,6 +372,13 @@ class ReferenceDetector:
                     "track_id": p.get("target_id"), "pos_z": p.get("pos_z")},
                     rec.t_wall_ns)
             return
+        if entity.startswith("uav:INTR"):
+            self._alert("air_ghost_track", entity, {
+                "track_id": p.get("target_id"), "pos_z": p.get("pos_z"),
+                "identity_state": p.get("identity_state"),
+                "noncooperative": True,
+            }, rec.t_wall_ns)
+            return
         uid = entity.split(":")[-1]
         t = (rec.ts_ns - T0_NS) / 1e9
         hist = self._uav_tel.get(uid)

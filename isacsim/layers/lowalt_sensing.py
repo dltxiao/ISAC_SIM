@@ -35,6 +35,23 @@ class Track:
 
 
 @dataclass
+class IntruderView:
+    """把 IntruderState 适配成 ISAC 检测循环需要的目标接口。"""
+    uav_id: str
+    x: float
+    y: float
+    z: float
+    vx: float
+    vy: float
+    vz: float
+    rcs_dbsm: float
+    rotor_rpm: float = 0.0
+    blades: int = 0
+    cooperative: bool = False
+    target_cls: str = "intruder"
+
+
+@dataclass
 class PendingEmit:
     due_t: float
     stream: str
@@ -49,7 +66,8 @@ class TrackManager:
         self.tracks: dict[tuple[str, str], Track] = {}
         self._by_sensor: dict[str, set[str]] = {}
 
-    def update(self, sensor_id: str, entity: str, obs: dict[str, Any], t: float) -> Track:
+    def update(self, sensor_id: str, entity: str, obs: dict[str, Any], t: float,
+               associate: bool = True) -> Track:
         key = (sensor_id, entity)
         tr = self.tracks.get(key)
         if tr is None:
@@ -65,7 +83,7 @@ class TrackManager:
         tr.quality = min(0.99, 0.4 + 0.1 * min(5, tr.hits))
         if tr.hits >= 7 and tr.state == "recognizing":
             tr.state = "confirmed"
-        if t - tr.first_t >= 6.5 and tr.identity_state != "associated":
+        if associate and t - tr.first_t >= 6.5 and tr.identity_state != "associated":
             tr.identity_state = "associated"
             tr.sn = f"SN-{entity.split(':')[-1]}"
         return tr
@@ -132,8 +150,10 @@ class LowAltSensingLayer:
         rng_m = math.sqrt(dx * dx + dy * dy + dz * dz)
         az = wrap180(bearing_deg(dx, dy) - sensor.yaw_deg)
         el = math.degrees(math.atan2(dz, max(1e-6, math.hypot(dx, dy))))
-        rt = getattr(ctx, "airspace", None).runtime(uav.uav_id) if getattr(ctx, "airspace", None) else None
-        rcs = rt.type_cfg.rcs_dbsm if rt is not None else -18.0
+        rcs = getattr(uav, "rcs_dbsm", None)
+        if rcs is None:
+            rt = getattr(ctx, "airspace", None).runtime(uav.uav_id) if getattr(ctx, "airspace", None) else None
+            rcs = rt.type_cfg.rcs_dbsm if rt is not None else -18.0
         snr = (35.0 + 10.0 * math.log10(max(1e-4, 10 ** (rcs / 10.0)) / 0.05)
                - 40.0 * math.log10(max(1.0, rng_m) / 300.0)
                - self.scene.airspace.weather.rain_mm_h * rng_m / 1000.0
@@ -161,8 +181,12 @@ class LowAltSensingLayer:
         airspace = getattr(ctx, "airspace", None)
         if airspace is not None:
             rt = airspace.runtime(uav.uav_id)
-        rpm = rt.type_cfg.rotor_rpm if rt is not None else 5400.0
-        blades = rt.type_cfg.blades if rt is not None else 2
+        rpm = getattr(uav, "rotor_rpm", None)
+        if rpm is None:
+            rpm = rt.type_cfg.rotor_rpm if rt is not None else 5400.0
+        blades = getattr(uav, "blades", None)
+        if blades is None:
+            blades = rt.type_cfg.blades if rt is not None else 2
         f_blade = rpm / 60.0 * blades
         micro = f_blade * (1.0 + 0.08 * math.sin(math.radians(obs["azimuth_deg"]))) + gauss(rng, 8.0)
         return {
@@ -185,7 +209,7 @@ class LowAltSensingLayer:
             "z": round(obs["pos_z"], 2),
             "alt_agl_m": round(obs["alt_agl_m"], 2),
             "micro_doppler_hz": round(micro, 1),
-            "blade_flash": bool(rng.random() < 0.35),
+            "blade_flash": bool(blades > 0 and rng.random() < 0.35),
         }
 
     def _track_payload(self, sensor: SensorCfg, uav, obs, tr: Track,
@@ -216,14 +240,16 @@ class LowAltSensingLayer:
         return {
             "entity": f"uav:{uav.uav_id}",
             "object_id": tr.track_id,
-            "cls": "uav",
+            "cls": getattr(uav, "target_cls", "uav"),
             "target_kind": "air",
             "x": round(obs["pos_x"], 2), "y": round(obs["pos_y"], 2),
             "z": round(obs["pos_z"], 2),
             "alt_agl_m": round(obs["alt_agl_m"], 2),
             "vx": round(uav.vx, 2), "vy": round(uav.vy, 2),
             "rcs_dbsm": round(obs["rcs_dbsm"], 2),
-            "micro_doppler_hz": 0.0,
+            "micro_doppler_hz": round(
+                (float(getattr(uav, "rotor_rpm", 0.0)) / 60.0
+                 * int(getattr(uav, "blades", 0))), 1),
             "term_id": tr.sn,
         }
 
@@ -242,15 +268,26 @@ class LowAltSensingLayer:
             objects: list[dict[str, Any]] = []
             echoes: list[tuple[dict[str, Any], Track, Any, dict[str, Any]]] = []
             seen: set[str] = set()
-            for uav_id in sorted(ctx.uavs):
-                uav = ctx.uavs[uav_id]
+            targets = list(ctx.uavs.values())
+            airspace = getattr(ctx, "airspace", None)
+            if airspace is not None:
+                for intr in airspace.intruders().values():
+                    targets.append(IntruderView(
+                        uav_id=intr.uav_id, x=intr.x, y=intr.y, z=intr.z,
+                        vx=intr.vx, vy=intr.vy, vz=intr.vz,
+                        rcs_dbsm=intr.rcs_dbsm, rotor_rpm=0.0, blades=0,
+                        cooperative=False, target_cls="intruder",
+                    ))
+            for uav in targets:
                 if not self._visible(ctx, sensor, uav):
                     continue
                 obs, p_det = self._measure(ctx, sensor, uav, rng)
                 if rng.random() > p_det:
                     continue
-                seen.add(f"uav:{uav_id}")
-                tr = self.tracks.update(sensor.id, f"uav:{uav_id}", obs, detect_t)
+                entity = f"uav:{uav.uav_id}"
+                seen.add(entity)
+                tr = self.tracks.update(sensor.id, entity, obs, detect_t,
+                                        associate=bool(getattr(uav, "cooperative", True)))
                 echoes.append((self._echo(ctx, sensor, uav, obs, tr, frame_seq, rng),
                                 tr, uav, obs))
                 objects.append(self._objects_entry(uav, obs, tr))

@@ -467,6 +467,11 @@ class Simulation:
             "duration_s": self.scene.duration_s,
             "vehicles": vehicles,
             "uavs": uavs,
+            "intruders": ([{"id": i.uav_id, "x": round(i.x, 2), "y": round(i.y, 2),
+                            "z": round(i.z, 2), "rcs_dbsm": i.rcs_dbsm,
+                            "rid": i.rid}
+                           for i in self.airspace.intruders().values()]
+                          if self.airspace is not None else []),
             "attack_instances": self.scheduler.snapshot(),
             "truth_events": len(self.truth.events),
             "infrastructure": [

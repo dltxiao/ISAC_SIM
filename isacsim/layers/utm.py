@@ -107,6 +107,23 @@ class UtmLayer:
                         "track_id": track.get("target_id"),
                     })
 
+        if lsa is not None:
+            for entity, track in lsa.last_tracks.items():
+                if not entity.startswith("uav:INTR"):
+                    continue
+                key = f"intruder:{entity}"
+                if ctx.t - self._last_alert.get(key, -1e9) < 5.0:
+                    continue
+                self._last_alert[key] = ctx.t
+                ctx.emit("utm.alert", "utm:UTM-01", entity, {
+                    "kind": "intruder", "track_id": track.get("target_id"),
+                    "uav_id": entity.split(":")[-1],
+                    "confidence": track.get("confidence", 0.8),
+                    "sources": ["isac"], "action": "monitor",
+                    "pos_x": track.get("pos_x"), "pos_y": track.get("pos_y"),
+                    "pos_z": track.get("pos_z"),
+                })
+
         conflicts = airspace.conflicts()
         for c in conflicts:
             key = f"conflict:{c['a']}:{c['b']}"

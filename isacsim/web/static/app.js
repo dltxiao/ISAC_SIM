@@ -269,6 +269,18 @@
       ctx.fillStyle = s.kind === "isac" ? "#50b4dc" : "#7aa0c8";
       ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2); ctx.fill();
     }
+    for (const it of state.intruders || []) {
+      const [sx, sy] = pt(it.x, it.y);
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = "#e05a5a";
+      ctx.fillRect(-5, -5, 10, 10);
+      ctx.restore();
+      ctx.fillStyle = "rgba(240,120,120,.9)";
+      ctx.font = "10px sans-serif";
+      ctx.fillText(`${it.id} · 非合作`, sx + 9, sy - 6);
+    }
     for (const u of state.uavs || []) {
       const [sx, sy] = pt(u.x, u.y);
       const color = u.phase === "EMERGENCY_LAND" ? "#e05a5a"
