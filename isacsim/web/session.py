@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..attacks.base import AttackSpec
-from ..config import ROOT, default_scene
+from ..config import ROOT, default_scene, load_scene
 from ..core.engine import Simulation
 from ..core.preflight import hardware_info, estimate_scene
 from ..detect.reference import ReferenceDetector
@@ -31,8 +31,13 @@ class SessionManager:
         with self.lock:
             if self.thread is not None and self.thread.is_alive():
                 raise SessionError("已有会话在运行，请先停止")
-            scn = default_scene(seed=seed)
-            scn.name = scene
+            if scene in ("lowalt", "lowalt_logistics"):
+                scn = load_scene(ROOT / "configs/scenes/lowalt_logistics.yaml")
+                scn.name = "lowalt_logistics"
+            else:
+                scn = default_scene(seed=seed)
+                scn.name = scene
+            scn.seed = seed
             scn.duration_s = float(duration)
             scn.streams.jsonl = True
             scn.streams.gzip = False
@@ -40,7 +45,8 @@ class SessionManager:
             out = ROOT / "out" / "web" / run_id
             detector = ReferenceDetector(scn)
             sim = Simulation(scn, run_id=run_id, out_dir=out, detector=detector,
-                             realtime=True, speed=speed, trace=True)
+                             realtime=True, speed=speed,
+                             trace=(scn.profile == "iov"))
             self.sim = sim
             self.run_dir = out
             self.thread = threading.Thread(target=sim.run, name="isacsim-sim", daemon=True)

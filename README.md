@@ -1,12 +1,13 @@
 # ISAC-SIM：车联网跨层攻击模拟环境
 
-当前版本：**v0.3.0**（见 [CHANGELOG](CHANGELOG.md)）
+当前版本：**v0.4.0**（见 [CHANGELOG](CHANGELOG.md)）
 
-> v0.4 规划：面向**任务2（动态安全威胁建模与协同防御）**，新增低空无人机
-> （低空物流/监管）场景。概要设计见
+> v0.4 实现：新增低空无人机（低空物流/监管）场景，`profile=iov/lowalt/mixed`
+> 三态；`lowalt` 不依赖 SUMO，使用原生 3D `AirspaceBackend`。概要设计见
 > [低空无人机场景概要设计](docs/13-低空无人机场景概要设计.md)，实现级设计见
-> [低空无人机场景详细设计](docs/14-低空无人机场景详细设计.md)。该场景**尚未实现**，
-> 现有车联网场景的行为与数据契约保持不变；任务1的认证/加密指标不在该设计范围。
+> [低空无人机场景详细设计](docs/14-低空无人机场景详细设计.md)。当前已落地
+> 配置/世界/UAV/ISAC/Uu/UTM/物流/状态/U1–U6/链/防御纵切；任务1的认证/加密指标
+> 不在该设计范围。
 
 单机运行的车联网（V2X）跨层攻击模拟环境：**SUMO 车流 + 自研感知/通信/认证/控制层 + 语义级 5G-A 核心网 + 跨层攻击剧本 + 独立真值 + Web 控制台 + 事件级评估**。
 
@@ -37,6 +38,10 @@ python3 -m venv .venv
 
 # 5. 命令行跑一条攻击
 .venv/bin/python -m isacsim run -a A3 --duration 20 --out out
+# 低空场景（无需 SUMO）
+.venv/bin/python -m isacsim run -c configs/scenes/lowalt_logistics.yaml --duration 60 --out out
+# 低空 U2：设备侧通过、UTM 侧拒绝
+.venv/bin/python -m isacsim run -c configs/scenes/lowalt_logistics.yaml -a U2 --duration 30 --out out
 
 # 6. 批量生成并评估
 .venv/bin/python -m isacsim batch --out out/ds --attacks 300 --normal 300 --duration 15 --workers 16 --no-streams
@@ -69,6 +74,11 @@ Web 控制台启动后，打开 **`http://127.0.0.1:8080/trace`**（或点主控
 | `isacsim/world/` | SUMO 后端（TraCI 订阅、动态增删、制动执行器）、几何工具 |
 | `isacsim/layers/` | 感知（回波/点迹/目标列表/GNSS）、V2X（CAM/CPM/DENM/SPaT、CBR/DCC）、Uu（gNB 覆盖驱动）、语义核心网、认证指纹、ADAS 控制、任务、图快照 |
 | `isacsim/layers/core/` | AMF/SMF/UPF/NEF/UDM/AUSF 语义状态机、CoreBus、注册/鉴权/PDU 会话/QoS/TEID |
+| `isacsim/world/airspace.py` | 原生 3D 空域、UAV 运动学/任务状态机/能量/围栏 |
+| `isacsim/layers/uav.py` / `uav_nav.py` | UAV GNSS/遥测/RID/C2/链路；导航/指令仲裁 |
+| `isacsim/layers/lowalt_sensing.py` | ISAC 3D 检测、航迹生命周期、1 Hz 延迟上报 |
+| `isacsim/layers/utm.py` / `logistics.py` | 飞行计划/围栏/冲突；订单/投放 |
+| `isacsim/layers/lowalt_state.py` / `lowalt_chain.py` / `lowalt_defense.py` | 三层状态、链、分层防御 |
 | `isacsim/layers/platform/` | API/IAM/订阅/Ingest/云控/审计，输出 `app.*` 流 |
 | `isacsim/attacks/` | A1–A10 跨层剧本 + 8 类单体原语 + 运行时调度器 |
 | `isacsim/truth/` | 事件级真值（与检测隔离） |

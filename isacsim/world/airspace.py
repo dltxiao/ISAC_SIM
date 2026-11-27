@@ -223,6 +223,10 @@ class AirspaceBackend:
         route.append(RoutePoint(dock.x, dock.y, dock.z, "DESCENT"))
         return route
 
+    @property
+    def bounds(self):
+        return self.cfg.bounds
+
     # ------------------------------------------------------------------
     def uavs(self) -> dict[str, UavState]:
         return {k: r.state for k, r in self._runtimes.items()}

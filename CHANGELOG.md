@@ -1,5 +1,24 @@
 # 更新记录
 
+## 未发布（低空无人机场景 P0 实现，2026-11-27）
+
+### 新增
+
+- `profile: iov/lowalt/mixed` 与 `AirspaceCfg/UavFleetCfg/StateCfg/ChainCfg/DefenseCfg` 配置解析/校验；
+- `world/airspace.py`：原生 3D 世界、UAV 任务状态机、运动学/能量/风/围栏/建筑遮挡/冲突；
+- `layers/uav.py`、`uav_nav.py`：GNSS/遥测/RID/C2/链路、导航估计、C2 校验与仲裁；
+- `layers/lowalt_sensing.py`：ISAC 3D 检测、tentative/confirmed/lost、1 Hz 输出与 6.58 s 延迟队列；
+- `layers/utm.py`、`logistics.py`、`lowalt_state.py`、`lowalt_chain.py`、`lowalt_defense.py`；
+- `attacks/lowalt.py`：U1–U6 与复合攻击，truth 含节点/域/包络/阶段/预期证据；
+- `detect/reference.py` 低空规则：GNSS/遥测/ISAC/RID/C2/证书/链路；
+- `configs/scenes/lowalt_logistics.yaml` 与 `tests/test_lowalt*.py`；
+- 引擎支持 `lowalt` 无 SUMO 启动、`airspace.json`、UAV/空域快照、`state.snapshot`/`chain.event`/`defense.action`。
+
+### 说明
+
+- 低空 P0 为规则/语义级；不含 MAVLink/真实飞控/PHY 仿真，不含任务1认证加密指标。
+- `iov` 行为与 `isacsim.record/2` 信封保持不变；低空新流只在 `lowalt/mixed` 产生。
+
 ## 未发布（低空无人机场景详细设计，2026-11-27）
 
 ### 新增

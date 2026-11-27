@@ -1436,3 +1436,8 @@ CAMPAIGNS = {"A1": CampaignA1, "A2": CampaignA2, "A3": CampaignA3,
              "A4": CampaignA4, "A5": CampaignA5, "A6": CampaignA6,
              "A7": CampaignA7, "A8": CampaignA8, "A9": CampaignA9,
              "A10": CampaignA10}
+
+# 低空 U1–U6 与地面 A1–A10 共用调度器/真相模型。
+from .lowalt import LOWALT_CAMPAIGNS  # noqa: E402
+
+CAMPAIGNS.update(LOWALT_CAMPAIGNS)

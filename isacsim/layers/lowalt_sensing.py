@@ -104,6 +104,7 @@ class LowAltSensingLayer:
             s.id: rng_for(scene.seed, f"isac:{s.id}") for s in self.sensors
         }
         self.last_objects: dict[str, list[dict[str, Any]]] = {}
+        self.last_tracks: dict[str, dict[str, Any]] = {}
 
     # ------------------------------------------------------------------
     def _out_hz(self, sensor: SensorCfg) -> float:
@@ -154,9 +155,12 @@ class LowAltSensingLayer:
         }
         return obs, p_det
 
-    def _echo(self, sensor: SensorCfg, uav, obs: dict[str, Any], tr: Track,
+    def _echo(self, ctx, sensor: SensorCfg, uav, obs: dict[str, Any], tr: Track,
               frame_seq: int, rng) -> dict[str, Any]:
-        rt = getattr(uav, "runtime", None)
+        rt = None
+        airspace = getattr(ctx, "airspace", None)
+        if airspace is not None:
+            rt = airspace.runtime(uav.uav_id)
         rpm = rt.type_cfg.rotor_rpm if rt is not None else 5400.0
         blades = rt.type_cfg.blades if rt is not None else 2
         f_blade = rpm / 60.0 * blades
@@ -247,7 +251,8 @@ class LowAltSensingLayer:
                     continue
                 seen.add(f"uav:{uav_id}")
                 tr = self.tracks.update(sensor.id, f"uav:{uav_id}", obs, detect_t)
-                echoes.append((self._echo(sensor, uav, obs, tr, frame_seq, rng), tr, uav, obs))
+                echoes.append((self._echo(ctx, sensor, uav, obs, tr, frame_seq, rng),
+                                tr, uav, obs))
                 objects.append(self._objects_entry(uav, obs, tr))
             lost = self.tracks.mark_missed(sensor.id, seen, detect_t)
             for tr in lost:
@@ -310,6 +315,8 @@ class LowAltSensingLayer:
             payload.setdefault("detect_ts_ns", int(round(item.detect_t * 1e9)))
             payload.setdefault("report_latency_ms", self.report_delay_ms)
             ctx.emit(item.stream, item.source, item.entity, payload, t=item.detect_t)
+            if item.stream == "sensing.radar.track" and payload.get("track_state") != "lost":
+                self.last_tracks[item.entity] = payload
         if len(self.pending) > 5000:
             self.pending = self.pending[-5000:]
             if hasattr(ctx, "stats"):

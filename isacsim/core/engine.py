@@ -73,6 +73,8 @@ class Simulation:
         from ..layers.v2x import V2XLayer
 
         from ..layers.logistics import LogisticsLayer
+        from ..layers.lowalt_chain import LowAltChainBuilder
+        from ..layers.lowalt_defense import LowAltDefenseLayer
         from ..layers.lowalt_sensing import LowAltSensingLayer
         from ..layers.lowalt_state import LowAltStateLayer
         from ..layers.uav import UavLayer
@@ -103,6 +105,10 @@ class Simulation:
                           if scene.profile in ("lowalt", "mixed") else None)
         self.state_layer = (LowAltStateLayer(scene)
                             if scene.profile in ("lowalt", "mixed") else None)
+        self.chain_layer = (LowAltChainBuilder(scene)
+                            if scene.profile in ("lowalt", "mixed") else None)
+        self.defense_layer = (LowAltDefenseLayer(scene)
+                              if scene.profile in ("lowalt", "mixed") else None)
         self.scheduler = AttackScheduler(scene, self.stats, self.truth, scene.seed, self.run_id)
 
         self.trace = None
@@ -185,8 +191,11 @@ class Simulation:
             "lowalt_sensing": self.lowalt_sensing, "uav": self.uav,
             "uav_nav": self.uav_nav, "utm": self.utm,
             "logistics": self.logistics, "state": self.state_layer,
+            "chain": self.chain_layer, "defense": self.defense_layer,
         }
         ctx.extras["airspace"] = self.airspace
+        if self.airspace is not None:
+            ctx.extras.setdefault("lowalt", {})["conflicts"] = self.airspace.conflicts()
         try:
             self.scheduler.tick(ctx)
             if self.trace is not None:
@@ -219,6 +228,10 @@ class Simulation:
                 self.uav_nav.tick(ctx)
             if self.state_layer is not None:
                 self.state_layer.tick(ctx)
+            if self.chain_layer is not None:
+                self.chain_layer.tick(ctx)
+            if self.defense_layer is not None:
+                self.defense_layer.tick(ctx)
             if self.task is not None:
                 self.task.tick(ctx)
             if self.scene.streams.graph:
@@ -474,6 +487,8 @@ class Simulation:
             snap["lowalt"] = {
                 "conflicts": self.airspace.conflicts(),
                 "state": self.state_layer.snapshot() if self.state_layer is not None else None,
+                "chain": self.chain_layer.snapshot() if self.chain_layer is not None else None,
+                "defense": self.defense_layer.snapshot() if self.defense_layer is not None else None,
             }
         if self.core is not None:
             snap["core"] = self.core.snapshot()

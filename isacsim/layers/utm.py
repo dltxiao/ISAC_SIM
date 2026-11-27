@@ -77,6 +77,36 @@ class UtmLayer:
                 self._geofence_state.pop(key, None)
                 self._emit_geofence(ctx, uav, None, "exit", plan)
 
+        uav_layer = ctx.extras.get("layers", {}).get("uav")
+        lsa = ctx.extras.get("layers", {}).get("lowalt_sensing")
+        if uav_layer is not None and lsa is not None:
+            for uav_id, uav in ctx.uavs.items():
+                track = lsa.last_tracks.get(f"uav:{uav_id}")
+                if not track:
+                    continue
+                detect_t = float(track.get("detect_ts_ns", 0)) / 1e9
+                hist = uav_layer.telemetry_history.get(uav_id, [])
+                tel = None
+                if hist:
+                    t_tel, p_tel = min(hist, key=lambda x: abs(x[0] - detect_t))
+                    if abs(t_tel - detect_t) <= 1.5:
+                        tel = p_tel
+                if not tel:
+                    continue
+                dx = float(tel.get("x", 0.0)) - float(track.get("pos_x", 0.0))
+                dy = float(tel.get("y", 0.0)) - float(track.get("pos_y", 0.0))
+                dz = float(tel.get("z", 0.0)) - float(track.get("pos_z", 0.0))
+                gap = (dx * dx + dy * dy + dz * dz) ** 0.5
+                key = f"nav_mismatch:{uav_id}"
+                if gap > 25.0 and ctx.t - self._last_alert.get(key, -1e9) >= 2.0:
+                    self._last_alert[key] = ctx.t
+                    ctx.emit("utm.alert", "utm:UTM-01", f"uav:{uav_id}", {
+                        "kind": "nav_mismatch", "uav_id": uav_id,
+                        "confidence": 0.85, "sources": ["uav.telemetry", "isac"],
+                        "action": "monitor", "gap_m": round(gap, 2),
+                        "track_id": track.get("target_id"),
+                    })
+
         conflicts = airspace.conflicts()
         for c in conflicts:
             key = f"conflict:{c['a']}:{c['b']}"
@@ -112,12 +142,17 @@ class UtmLayer:
             return False, "plan_not_active"
         p = cmd.params or {}
         if cmd.cmd == "goto" and all(k in p for k in ("x", "y")):
-            air = self.scene.airspace
-            b = air.bounds
+            air = getattr(ctx, "airspace", None) or self.scene.airspace
+            b = air.cfg.bounds
             x, y = float(p["x"]), float(p["y"])
             z = float(p.get("z", 60.0))
             if not (b.xmin <= x <= b.xmax and b.ymin <= y <= b.ymax and 0 <= z <= b.zmax):
                 return False, "outside_bounds"
+            if not air.in_corridor(x, y, z):
+                return False, "outside_corridor"
+            gf = air.in_geofence(x, y, z)
+            if gf is not None and gf.auth_required:
+                return False, "geofence_unauthorized"
         return True, "ok"
 
     def snapshot(self) -> dict[str, Any]:

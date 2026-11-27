@@ -41,7 +41,10 @@ def create_app(storage_root: str | Path | None = None) -> FastAPI:
 
     @app.get("/api/scenes")
     def scenes() -> list[dict[str, Any]]:
-        return [{"id": "arterial", "name": "城市干道（400 m，3 RSU + 1 gNB）"}]
+        return [
+            {"id": "arterial", "name": "城市干道（400 m，3 RSU + 1 gNB）"},
+            {"id": "lowalt", "name": "低空物流（2 km 空域，UAV + ISAC）"},
+        ]
 
     @app.get("/api/trace/capabilities")
     def trace_capabilities() -> dict[str, Any]:

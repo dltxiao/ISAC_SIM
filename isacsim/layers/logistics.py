@@ -58,6 +58,8 @@ class LogisticsLayer:
                 self._delivered.add(order_id)
                 self.orders[order_id]["status"] = "delivered"
                 ctx.emit("logi.delivery", "logi:LOGI-01", f"uav:{uav_id}", payload)
+                ctx.emit("logi.order", "logi:LOGI-01", f"uav:{uav_id}",
+                         dict(self.orders[order_id]))
             elif uav.phase in ("RTL", "ABORT", "EMERGENCY_LAND"):
                 self.orders[order_id]["status"] = "delayed"
                 self.orders[order_id]["reason"] = uav.phase.lower()

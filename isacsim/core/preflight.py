@@ -67,6 +67,7 @@ class Estimate:
     mem_mb: float = 0.0
     vehicles: int = 0
     sensors: int = 0
+    uavs: int = 0
     realtime_factor: float = 0.0
     disk_mb: float = 0.0
 
@@ -77,6 +78,7 @@ class Estimate:
             "bytes": self.bytes,
             "mem_mb": round(self.mem_mb, 1),
             "vehicles": self.vehicles,
+            "uavs": self.uavs,
             "sensors": self.sensors,
             "realtime_factor": round(self.realtime_factor, 1),
             "disk_mb": round(self.disk_mb, 1),
@@ -88,7 +90,9 @@ def estimate_scene(scene: SceneCfg, *, compressed: bool = True) -> Estimate:
 
     基准：60 车、4 传感器、20 Hz、含 JSON 编码 ≈ 55× 实时（单核）。
     """
-    veh = max(1, int(scene.vehicles.max * 0.75))
+    lowalt = scene.profile in ("lowalt", "mixed")
+    veh = 0 if lowalt else max(1, int(scene.vehicles.max * 0.75))
+    uav = len(scene.uavs.fleet) if (lowalt and scene.uavs is not None) else 0
     sensors = len(scene.sensors)
     max_rate = max(s.rate_hz for s in scene.sensors)
     rate_factor = max_rate / 10.0
@@ -98,18 +102,30 @@ def estimate_scene(scene: SceneCfg, *, compressed: bool = True) -> Estimate:
     realtime = scene.duration_s / wall_s if wall_s else 0.0
 
     frames = sum(s.rate_hz for s in scene.sensors) * scene.duration_s
-    records = (
-        veh * 0.9 * 10 * scene.duration_s            # CAM
-        + frames * max(1, veh * 0.5)                 # 回波/点迹（每目标一条）
-        + frames                                     # 目标列表（每帧一条）
-        + veh * 10 * scene.duration_s                # GNSS
-        + 12 * scene.duration_s                      # 链路/图/任务
-    )
-    nbytes = int(records * 220)
-    mem_mb = 150 + 1.6 * veh
+    if lowalt:
+        records = (
+            uav * 10 * scene.duration_s              # telemetry
+            + uav * 10 * scene.duration_s            # GNSS
+            + uav * 3 * scene.duration_s             # RID/mission/C2
+            + uav * 2 * scene.duration_s             # link.c2
+            + sum(1 for s in scene.sensors if s.kind == "isac")
+            * scene.duration_s * 4                   # echo/track/objects/frame（1 Hz）
+            + uav * 2 * scene.duration_s             # state.snapshot
+            + 8 * scene.duration_s                   # UTM/物流/链/防御
+        )
+    else:
+        records = (
+            veh * 0.9 * 10 * scene.duration_s        # CAM
+            + frames * max(1, veh * 0.5)             # 回波/点迹（每目标一条）
+            + frames                                 # 目标列表（每帧一条）
+            + veh * 10 * scene.duration_s            # GNSS
+            + 12 * scene.duration_s                  # 链路/图/任务
+        )
+    nbytes = int(records * 260 if lowalt else records * 220)
+    mem_mb = 150 + 1.6 * veh + 12.0 * uav
     disk_mb = nbytes / 2**20 * (0.18 if compressed else 1.0)
     return Estimate(wall_s=wall_s, records=int(records), bytes=nbytes,
-                    mem_mb=mem_mb, vehicles=veh, sensors=sensors,
+                    mem_mb=mem_mb, vehicles=veh, sensors=sensors, uavs=uav,
                     realtime_factor=realtime, disk_mb=disk_mb)
 
 
@@ -143,7 +159,7 @@ def check_scene(scene: SceneCfg, *, max_wall_s: float = 900.0,
     if est.disk_mb > hw["disk_free_gib"] * 1024 * disk_ratio:
         ok = False
         msgs.append(f"预计磁盘 {est.disk_mb:.0f}MB 超过剩余磁盘的 {disk_ratio:.0%}")
-    if scene.vehicles.max > 200:
+    if scene.vehicles.max > 200 and scene.profile == "iov":
         ok = False
         msgs.append("vehicles.max 超过本机建议上限 200")
     if not msgs:

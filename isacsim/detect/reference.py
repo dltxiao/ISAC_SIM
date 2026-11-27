@@ -50,6 +50,11 @@ class ReferenceDetector:
         self._audit_seq = 0
         self._gnss: dict[str, tuple[float, float, float]] = {}
         self._last_alert: dict[str, float] = {}
+        # 低空：遥测/雷达/GNSS/C2/RID/证书的轻量窗口
+        self._uav_tel: dict[str, deque] = defaultdict(lambda: deque(maxlen=200))
+        self._uav_gnss: dict[str, tuple[float, float, float, float]] = {}
+        self._radar_tracks: dict[str, dict] = {}
+        self._c2_reject: dict[str, float] = defaultdict(float)
         self.static_map = {(round(o["x"], 1), round(o["y"], 1)) for o in scene.static_objects}
 
     # ------------------------------------------------------------------
@@ -79,8 +84,12 @@ class ReferenceDetector:
         elif stream == "v2x.cpm.rx":
             self._on_cpm_rx(rec, p)
         elif stream == "sensing.gnss":
-            self._gnss[p.get("node_id", rec.entity)] = (self.t, float(p.get("x", 0.0)),
-                                                        float(p.get("y", 0.0)))
+            nid = p.get("node_id", rec.entity)
+            self._gnss[nid] = (self.t, float(p.get("x", 0.0)), float(p.get("y", 0.0)))
+            if nid.startswith("UAV-"):
+                self._uav_gnss[nid] = (self.t, float(p.get("x", 0.0)),
+                                       float(p.get("y", 0.0)),
+                                       float(p.get("z", p.get("alt_m", 0.0))))
         elif stream == "link.metrics":
             self._on_link(rec, p)
         elif stream == "control.command":
@@ -101,6 +110,20 @@ class ReferenceDetector:
             self._on_app_subscription(rec, p)
         elif stream == "core.nef":
             self._on_core_nef(rec, p)
+        elif stream == "uav.telemetry":
+            self._on_uav_telemetry(rec, p)
+        elif stream == "sensing.radar.track":
+            self._on_radar_track(rec, p)
+        elif stream == "utm.command":
+            self._on_utm_command(rec, p)
+        elif stream == "utm.alert":
+            self._on_utm_alert(rec, p)
+        elif stream == "uav.rid":
+            self._on_uav_rid(rec, p)
+        elif stream == "auth.cert":
+            self._on_auth_cert(rec, p)
+        elif stream == "link.c2":
+            self._on_c2_link(rec, p)
 
     # ---- 规则 -----------------------------------------------------------
     def _on_objects(self, rec, p) -> None:
@@ -323,6 +346,86 @@ class ReferenceDetector:
                 "vehicles": n,
                 "token": p.get("token_id"),
                 "command": p.get("command"),
+            }, rec.t_wall_ns)
+
+
+    # ---- 低空规则 -------------------------------------------------------
+    def _on_uav_telemetry(self, rec, p) -> None:
+        uid = str(p.get("uav_id", rec.entity.split(":")[-1]))
+        t = (rec.ts_ns - T0_NS) / 1e9
+        x, y, z = float(p.get("x", 0.0)), float(p.get("y", 0.0)), float(p.get("z", 0.0))
+        self._uav_tel[uid].append((t, x, y, z))
+        g = self._uav_gnss.get(uid)
+        if g and abs(t - g[0]) <= 0.5:
+            d = math.sqrt((x - g[1]) ** 2 + (y - g[2]) ** 2 + (z - g[3]) ** 2)
+            if d > 20.0:
+                self._alert("uav_gnss_mismatch", f"uav:{uid}",
+                            {"gap_m": round(d, 2)}, rec.t_wall_ns)
+
+    def _on_radar_track(self, rec, p) -> None:
+        if p.get("track_state") == "lost":
+            return
+        entity = str(p.get("entity", rec.entity))
+        if not entity.startswith("uav:"):
+            # 只对空中目标判“幽灵航迹”；地面雷达航迹走原有规则。
+            if p.get("target_kind") == "air":
+                self._alert("air_ghost_track", entity, {
+                    "track_id": p.get("target_id"), "pos_z": p.get("pos_z")},
+                    rec.t_wall_ns)
+            return
+        uid = entity.split(":")[-1]
+        t = (rec.ts_ns - T0_NS) / 1e9
+        hist = self._uav_tel.get(uid)
+        if not hist:
+            return
+        near = min(hist, key=lambda row: abs(row[0] - t))
+        if abs(near[0] - t) > 1.5:
+            return
+        d = math.sqrt((near[1] - float(p.get("pos_x", 0.0))) ** 2
+                      + (near[2] - float(p.get("pos_y", 0.0))) ** 2
+                      + (near[3] - float(p.get("pos_z", 0.0))) ** 2)
+        if d > 25.0:
+            self._alert("uav_telemetry_isac_mismatch", entity,
+                        {"gap_m": round(d, 2), "track_id": p.get("target_id")},
+                        rec.t_wall_ns)
+
+    def _on_utm_command(self, rec, p) -> None:
+        if p.get("action") != "reject":
+            return
+        uid = str(p.get("uav_id", ""))
+        self._c2_reject[uid] = self.t
+        self._alert("c2_out_of_plan", f"uav:{uid}", {
+            "cmd": p.get("cmd"), "reason": p.get("reason"),
+            "plan_id": p.get("plan_id"), "seq": p.get("seq"),
+        }, rec.t_wall_ns)
+
+    def _on_utm_alert(self, rec, p) -> None:
+        if p.get("kind") == "nav_mismatch":
+            self._alert("utm_nav_mismatch", f"uav:{p.get('uav_id', '')}", {
+                "gap_m": p.get("gap_m"), "track_id": p.get("track_id"),
+            }, rec.t_wall_ns)
+
+    def _on_uav_rid(self, rec, p) -> None:
+        uid = str(p.get("uav_id", rec.entity.split(":")[-1]))
+        if p.get("sig_status") in ("invalid", "missing") or p.get("operator_id") == "OP-CLONE":
+            self._alert("rid_identity_anomaly", f"uav:{uid}", {
+                "sig_status": p.get("sig_status"),
+                "operator_id": p.get("operator_id"),
+            }, rec.t_wall_ns)
+
+    def _on_auth_cert(self, rec, p) -> None:
+        if p.get("event") == "clone":
+            self._alert("cert_clone", f"uav:{p.get('node_id', '')}", {
+                "cert_id": p.get("cert_id"), "pseudonym": p.get("pseudonym"),
+            }, rec.t_wall_ns)
+
+    def _on_c2_link(self, rec, p) -> None:
+        uid = str(p.get("uav_id", rec.entity.split(":")[-1]))
+        loss = float(p.get("loss", 0.0))
+        if loss >= 0.2 or p.get("state") == "lost":
+            self._alert("c2_link_degraded", f"uav:{uid}", {
+                "loss": loss, "sinr_db": p.get("sinr_db"),
+                "state": p.get("state"),
             }, rec.t_wall_ns)
 
     # ------------------------------------------------------------------

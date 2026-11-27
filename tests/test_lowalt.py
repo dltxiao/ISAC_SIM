@@ -69,3 +69,27 @@ def test_lowalt_is_deterministic():
     kb = [(r.stream, r.ts_ns, r.source, r.entity, r.payload) for r in b]
     assert ka == kb
     assert not any("mavlink" in r.stream.lower() for r in a)
+
+
+
+def test_lowalt_record_contract_for_prototype():
+    _, records, _ = _run(10.0)
+    by = {}
+    for r in records:
+        by.setdefault(r.stream, []).append(r.payload)
+    tel = by["uav.telemetry"][0]
+    for key in ("uav_id", "mission_id", "phase", "x", "y", "z", "battery_pct",
+                "link_state", "rid_state", "payload_kg", "seq"):
+        assert key in tel
+    assert "true_x" not in tel and "nav_err_m" not in tel
+    link = by["link.c2"][0]
+    for key in ("uav_id", "cell_id", "rsrp_dbm", "sinr_db", "rtt_ms", "jitter_ms",
+                "loss", "qos_5qi"):
+        assert key in link
+    rid = by["uav.rid"][0]
+    for key in ("uav_id", "operator_id", "x", "y", "z", "sig_status", "takeoff_point"):
+        assert key in rid
+    c2 = by["uav.c2"][0]
+    assert c2["direction"] in ("ul", "dl")
+    plan = by["utm.flightplan"][0]
+    assert {"plan_id", "uav_id", "corridor_id", "status"} <= set(plan)

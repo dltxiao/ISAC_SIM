@@ -26,6 +26,7 @@ class UavLayer:
         self.last_mission: dict[str, dict[str, Any]] = {}
         self.last_gnss: dict[str, dict[str, Any]] = {}
         self._last_phase: dict[str, str] = {}
+        self.telemetry_history: dict[str, list[tuple[float, dict[str, Any]]]] = {}
 
     # ------------------------------------------------------------------
     def _due(self, t: float, uav_id: str, key: str, hz: float) -> bool:
@@ -138,6 +139,10 @@ class UavLayer:
         out = ctx.emit("uav.telemetry", "uav", f"uav:{uav_id}", payload)
         if out is not None:
             self.last_telemetry[uav_id] = out
+            hist = self.telemetry_history.setdefault(uav_id, [])
+            hist.append((ctx.t, out))
+            if len(hist) > 200:
+                del hist[:-200]
 
     def _emit_rid(self, ctx, uav_id: str, uav, est) -> None:
         link = self.last_link.get(uav_id, {})
@@ -173,10 +178,18 @@ class UavLayer:
         along = 0.0
         idx = rt.target_idx if rt is not None else 0
         progress = idx / max(1, len(rt.route)) if rt is not None else 0.0
-        if target is not None and rt is not None:
-            dh = math.hypot(uav.x - target.x, uav.y - target.y)
-            deviation = dh
-            along = max(0.0, 1.0 - dh / 100.0)
+        if rt is not None and len(rt.route) >= 2:
+            # 3D 点到计划折线的最小距离；比“到下一航路点距离”更接近任务偏差语义。
+            best = 1e18
+            for p0, p1 in zip(rt.route, rt.route[1:]):
+                vx, vy, vz = p1.x - p0.x, p1.y - p0.y, p1.z - p0.z
+                wx, wy, wz = uav.x - p0.x, uav.y - p0.y, uav.z - p0.z
+                seg2 = vx * vx + vy * vy + vz * vz
+                t = 0.0 if seg2 < 1e-9 else max(0.0, min(1.0, (wx * vx + wy * vy + wz * vz) / seg2))
+                d = math.sqrt((wx - t * vx) ** 2 + (wy - t * vy) ** 2 + (wz - t * vz) ** 2)
+                best = min(best, d)
+            deviation = best
+            along = 1.0 - min(1.0, deviation / 100.0)
         payload = {
             "uav_id": uav_id,
             "mission_id": uav.mission_id,
@@ -256,6 +269,17 @@ class UavLayer:
                     queue.remove(raw)
                 cmd = UavCommand.from_dict(raw)
                 status = nav.verifier.verify(cmd, ctx)
+                if status == "pass":
+                    utm = ctx.extras.get("layers", {}).get("utm")
+                    if utm is not None:
+                        ok, reason = utm.check_command(cmd, ctx)
+                        if not ok:
+                            ctx.emit("utm.command", "utm:UTM-01", f"uav:{uav_id}", {
+                                "uav_id": uav_id, "plan_id": cmd.plan_id,
+                                "cmd": cmd.cmd, "seq": cmd.seq,
+                                "action": "reject", "reason": reason,
+                                "issued_by": cmd.issued_by,
+                            })
                 payload = {**cmd.to_dict(), "status": status,
                            "delay_ms": float(raw.get("delay_ms", 0.0)),
                            "lost": bool(raw.get("lost", False)),
