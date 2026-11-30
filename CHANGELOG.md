@@ -1,5 +1,31 @@
 # 更新记录
 
+## 未发布（低空无人机场景 P1/P2 补全，2026-11-30）
+
+### 新增
+
+- UTM 4D 调配：`layers/utm_deconflict.py` 20 s 轨迹预测、4D 间隔检测、调速/高度层/悬停机动选择；
+  `UtmLayer` 输出计划修订（`revision`、`slot`、`waypoints`+ETA、`resolution`）与合法 C2，
+  支持 `renew`（冲突持续）与 `release`（恢复标称间隔）闭环；
+- `/trace` 低空目标：`uav:<id>.state`/`.c2`、`isac:<id>.tracks`、`utm:plan`、
+  `logi:order`、`state:snapshots`、`chain:events`、`def:actions`；
+- U1–U6 `TraceProfile` 与完整 stage 证据（含 spoofed/tampered/status/reason/
+  separation/revision 等字段）；追踪页支持低空场景启动、U1–U6 注入与“低空”tab；
+- Web 2.5D 完整交互：UAV 选中/悬停、图层开关、高度引线与 60 s 历史轨迹、
+  最近 60 s 高度/电量/速度曲线、历史快照回放（播放/暂停/拖动/回到实时）、
+  4D 调配与计划修订面板；
+- 引擎快照增加 UAV `waypoint_idx/plan_id/plan_revision/order_status`、`utm`、`logi`、
+  低空 `chains`，供 Web/原型消费；
+- 测试：新增 `tests/test_lowalt_trace.py`、`tests/test_lowalt_utm.py` 的 4D/轨迹/计划断言；
+  全量 **194 项通过**。
+
+### 说明
+
+- 4D 调配为语义级（固定步长预测 + 规则机动），不做气动/性能包线优化或真实航路优化器；
+- 明确不做项保持不变：真实飞控/MAVLink HIL、真实 5G NR/PC5/RID/UTM 协议栈、
+  任务1认证/加密指标、任务3原型、电磁/图像仿真、AI 模型训练；
+- `iov` 行为与 `isacsim.record/2` 信封保持不变；低空新流只在 `lowalt/mixed` 产生。
+
 ## 未发布（低空无人机场景 P0 实现，2026-11-27）
 
 ### 新增

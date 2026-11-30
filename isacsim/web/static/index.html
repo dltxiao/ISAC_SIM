@@ -51,7 +51,7 @@
 <main>
   <section class="stage">
     <canvas id="map"></canvas>
-    <div class="legend">
+    <div class="legend" id="mapLegend">
       <span><i class="dot car"></i>普通车辆</span>
       <span><i class="dot truck"></i>大型车</span>
       <span><i class="dot victim"></i>被攻击</span>
@@ -72,6 +72,20 @@
     </div>
     <div class="hint" id="mapHint">启动仿真后显示实时车辆与攻击叠加</div>
     <div class="tooltip" id="tooltip"></div>
+    <div class="replaybar" id="replayBar" hidden>
+      <button type="button" id="replayPlay" title="播放/暂停回放">▶</button>
+      <input type="range" id="replayRange" min="0" max="0" value="0" step="1"/>
+      <span id="replayTime" class="muted small">--</span>
+      <button type="button" id="replayLive" class="ghostbtn">回到实时</button>
+    </div>
+    <div class="lowalt-layers" id="lowaltLayers" hidden>
+      <label><input type="checkbox" data-layer="corridors" checked/>航路</label>
+      <label><input type="checkbox" data-layer="geofences" checked/>围栏</label>
+      <label><input type="checkbox" data-layer="docks" checked/>起降场</label>
+      <label><input type="checkbox" data-layer="sensors" checked/>ISAC</label>
+      <label><input type="checkbox" data-layer="intruders" checked/>非合作</label>
+      <label><input type="checkbox" data-layer="labels" checked/>标签</label>
+    </div>
   </section>
 
   <aside class="panel">
@@ -79,6 +93,7 @@
       <button data-tab="entities" class="active">参与实体</button>
       <button data-tab="stats">统计</button>
       <button data-tab="infra">网络/平台</button>
+      <button data-tab="lowalt">低空</button>
       <button data-tab="attack">攻击编排</button>
       <button data-tab="logs">事件日志</button>
       <button data-tab="runs">运行产物</button>
@@ -128,6 +143,17 @@
       </div>
       <h3>攻击链</h3>
       <div id="chainList" class="chainlist"></div>
+    </div>
+
+    <div class="tab-pane" id="tab-lowalt">
+      <div id="uavDetail" class="uavdetail">
+        <p class="muted small">低空场景启动后，点击地图上的 UAV 查看状态；非低空场景无数据。</p>
+      </div>
+      <h3>选中 UAV · 时序</h3>
+      <canvas id="uavChart" height="170"></canvas>
+      <p class="muted small" id="uavChartHint">高度 / 电量 / 速度（最近 60 s）</p>
+      <h3>4D 调配 / 计划修订</h3>
+      <div id="utmPlans" class="planlist"><p class="muted small">暂无计划</p></div>
     </div>
 
     <div class="tab-pane" id="tab-attack">

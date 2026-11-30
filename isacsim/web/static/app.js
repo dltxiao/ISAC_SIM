@@ -11,7 +11,15 @@
   let netRequested = false;
   let transform = { scale: 1, ox: 0, oy: 0, xmin: 0, ymax: 0 };
   let selected = null;
+  let selectedUav = null;
   let hover = null;
+  let liveState = null;
+  let currentRun = null;
+  let history = [];
+  const replay = { active: false, idx: 0, playing: false, timer: null };
+  let lowaltPick = [];
+  const lowaltFlags = { corridors: true, geofences: true, docks: true,
+                        sensors: true, intruders: true, labels: true };
   let logKeys = new Set();
   let viewMode = "overlay";
   let coreBoxes = [];
@@ -211,80 +219,169 @@
     const ox = (w - (b.xmax - b.xmin) * scale) / 2;
     const oy = (h - (b.ymax - b.ymin) * scale) / 2;
     const pt = (x, y) => [ox + (x - b.xmin) * scale, oy + (b.ymax - y) * scale];
+    const altScale = Math.max(0.06, scale * 0.55);
+    const pt3 = (x, y, z) => {
+      const [sx, sy] = pt(x, y);
+      return [sx, sy - Math.max(0, Number(z) || 0) * altScale];
+    };
+    lowaltPick = [];
     ctx.save();
     ctx.strokeStyle = "rgba(90,140,170,.35)";
     ctx.lineWidth = 1;
     ctx.strokeRect(ox, oy, (b.xmax - b.xmin) * scale, (b.ymax - b.ymin) * scale);
 
-    for (const c of air.corridors || []) {
-      const wps = c.waypoints || [];
-      if (wps.length < 2) continue;
-      ctx.strokeStyle = "rgba(80,180,220,.35)";
-      ctx.lineWidth = Math.max(4, (c.width_m || 80) * scale);
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      for (let i = 0; i < wps.length; i++) {
-        const [sx, sy] = pt(wps[i][0], wps[i][1]);
-        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
-      }
-      ctx.stroke();
+    // 高度刻度（右侧，0–150 m）
+    ctx.fillStyle = "rgba(125,143,163,.75)";
+    ctx.font = "9px sans-serif";
+    for (let z = 0; z <= 150; z += 50) {
+      const y = oy + (b.ymax - b.ymin) * scale - z * altScale;
+      ctx.strokeStyle = "rgba(90,140,170,.12)";
+      ctx.beginPath(); ctx.moveTo(ox, y); ctx.lineTo(ox + (b.xmax - b.xmin) * scale, y); ctx.stroke();
+      ctx.fillText(`${z}m`, ox + (b.xmax - b.xmin) * scale + 4, y + 3);
     }
-    for (const g of air.geofences || []) {
-      const poly = g.polygon || [];
-      if (poly.length < 3) continue;
-      ctx.fillStyle = "rgba(224,90,90,.13)";
-      ctx.strokeStyle = "rgba(224,90,90,.7)";
-      ctx.lineWidth = 1.2;
+
+    if (lowaltFlags.corridors) {
+      for (const c of air.corridors || []) {
+        const wps = c.waypoints || [];
+        if (wps.length < 2) continue;
+        ctx.strokeStyle = "rgba(80,180,220,.30)";
+        ctx.lineWidth = Math.max(4, (c.width_m || 80) * scale);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (let i = 0; i < wps.length; i++) {
+          const [sx, sy] = pt(wps[i][0], wps[i][1]);
+          if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+        ctx.fillStyle = "rgba(80,180,220,.65)";
+        ctx.font = "10px sans-serif";
+        ctx.fillText(c.id, ...pt(wps[0][0], wps[0][1]));
+      }
+    }
+    if (lowaltFlags.geofences) {
+      for (const g of air.geofences || []) {
+        const poly = g.polygon || [];
+        if (poly.length < 3) continue;
+        ctx.fillStyle = "rgba(224,90,90,.13)";
+        ctx.strokeStyle = "rgba(224,90,90,.7)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        poly.forEach(([x, y], i) => {
+          const [sx, sy] = pt(x, y);
+          if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    if (lowaltFlags.docks) {
+      for (const d of air.docks || []) {
+        const [sx, sy] = pt(d.x, d.y);
+        ctx.fillStyle = "#54d18a";
+        ctx.fillRect(sx - 4, sy - 4, 8, 8);
+        if (lowaltFlags.labels) {
+          ctx.fillStyle = "rgba(180,220,240,.85)";
+          ctx.font = "10px sans-serif";
+          ctx.fillText(d.id, sx + 6, sy + 3);
+        }
+      }
+      for (const p of air.delivery_points || []) {
+        const [sx, sy] = pt(p.x, p.y);
+        ctx.strokeStyle = "#f0a93b";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.stroke();
+        if (lowaltFlags.labels) {
+          ctx.fillStyle = "rgba(240,169,59,.9)";
+          ctx.font = "10px sans-serif";
+          ctx.fillText(p.id, sx + 8, sy + 3);
+        }
+      }
+    }
+    if (lowaltFlags.sensors) {
+      for (const s of state.infrastructure || []) {
+        const [sx, sy] = pt(s.x, s.y);
+        ctx.strokeStyle = s.kind === "isac" ? "rgba(80,180,220,.35)" : "rgba(120,160,200,.3)";
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(sx, sy, Math.max(10, (s.range || 500) * scale), 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = s.kind === "isac" ? "#50b4dc" : "#7aa0c8";
+        ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2); ctx.fill();
+        if (lowaltFlags.labels) {
+          ctx.fillStyle = "rgba(150,175,200,.7)";
+          ctx.font = "10px sans-serif";
+          ctx.fillText(s.id, sx + 5, sy - 5);
+        }
+      }
+    }
+
+    // 历史轨迹：保留 60 s，抽稀到 3 s 一点，避免 2 Hz 快照拖慢绘制。
+    const now = Number(state.sim_time || 0);
+    const trailSnaps = replay.active
+      ? history.slice(0, replay.idx + 1)
+      : history.slice(-Math.min(history.length, 240));
+    const trails = new Map();
+    for (const item of trailSnaps) {
+      if (item.t < now - 60 || item.t > now + 1e-6) continue;
+      for (const u of item.snap.uavs || []) {
+        if (!trails.has(u.id)) trails.set(u.id, []);
+        const arr = trails.get(u.id);
+        if (!arr.length || item.t - arr[arr.length - 1].t >= 3.0) {
+          arr.push({ t: item.t, x: u.x, y: u.y, z: u.z });
+        }
+      }
+    }
+    ctx.lineWidth = 1.2;
+    for (const [uid, pts] of trails) {
+      if (pts.length < 2) continue;
+      ctx.strokeStyle = uid === selectedUav ? "rgba(255,255,255,.55)"
+        : "rgba(97,214,165,.20)";
       ctx.beginPath();
-      poly.forEach(([x, y], i) => {
-        const [sx, sy] = pt(x, y);
+      pts.forEach((p, i) => {
+        const [sx, sy] = pt3(p.x, p.y, p.z);
         if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
       });
-      ctx.closePath();
-      ctx.fill();
       ctx.stroke();
     }
-    for (const d of air.docks || []) {
-      const [sx, sy] = pt(d.x, d.y);
-      ctx.fillStyle = "#54d18a";
-      ctx.fillRect(sx - 4, sy - 4, 8, 8);
-      ctx.fillStyle = "rgba(180,220,240,.85)";
-      ctx.font = "10px sans-serif";
-      ctx.fillText(d.id, sx + 6, sy + 3);
+
+    if (lowaltFlags.intruders) {
+      for (const it of state.intruders || []) {
+        const [gx, gy] = pt(it.x, it.y);
+        const [sx, sy] = pt3(it.x, it.y, it.z);
+        ctx.strokeStyle = "rgba(224,90,90,.35)";
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(sx, sy); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = "#e05a5a";
+        ctx.fillRect(-5, -5, 10, 10);
+        ctx.restore();
+        if (lowaltFlags.labels) {
+          ctx.fillStyle = "rgba(240,120,120,.9)";
+          ctx.font = "10px sans-serif";
+          ctx.fillText(`${it.id} · 非合作`, sx + 9, sy - 6);
+        }
+      }
     }
-    for (const p of air.delivery_points || []) {
-      const [sx, sy] = pt(p.x, p.y);
-      ctx.strokeStyle = "#f0a93b";
-      ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = "rgba(240,169,59,.9)";
-      ctx.font = "10px sans-serif";
-      ctx.fillText(p.id, sx + 8, sy + 3);
-    }
-    for (const s of state.infrastructure || []) {
-      const [sx, sy] = pt(s.x, s.y);
-      ctx.strokeStyle = s.kind === "isac" ? "rgba(80,180,220,.35)" : "rgba(120,160,200,.3)";
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(sx, sy, Math.max(10, (s.range || 500) * scale), 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = s.kind === "isac" ? "#50b4dc" : "#7aa0c8";
-      ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2); ctx.fill();
-    }
-    for (const it of state.intruders || []) {
-      const [sx, sy] = pt(it.x, it.y);
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = "#e05a5a";
-      ctx.fillRect(-5, -5, 10, 10);
-      ctx.restore();
-      ctx.fillStyle = "rgba(240,120,120,.9)";
-      ctx.font = "10px sans-serif";
-      ctx.fillText(`${it.id} · 非合作`, sx + 9, sy - 6);
-    }
+
     for (const u of state.uavs || []) {
-      const [sx, sy] = pt(u.x, u.y);
+      const [gx, gy] = pt(u.x, u.y);
+      const [sx, sy] = pt3(u.x, u.y, u.z);
+      lowaltPick.push({ id: u.id, sx, sy, x: u.x, y: u.y, z: u.z });
       const color = u.phase === "EMERGENCY_LAND" ? "#e05a5a"
         : (u.link_state === "lost" ? "#f0a93b" : "#61d6a5");
+      ctx.strokeStyle = "rgba(97,214,165,.22)";
+      ctx.setLineDash([2, 4]);
+      ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(sx, sy); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(97,214,165,.12)";
+      ctx.beginPath(); ctx.arc(gx, gy, 2.5, 0, Math.PI * 2); ctx.fill();
+      if (u.id === selectedUav) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(sx, sy, 13, 0, Math.PI * 2); ctx.stroke();
+      }
       ctx.fillStyle = color;
       ctx.strokeStyle = "rgba(6,12,18,.85)";
       ctx.lineWidth = 1.5;
@@ -294,11 +391,14 @@
         ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(sx, sy, 11, 0, Math.PI * 2); ctx.stroke();
       }
-      ctx.fillStyle = "rgba(210,230,245,.9)";
-      ctx.font = "10px sans-serif";
-      ctx.fillText(`${u.id} · ${Math.round(u.z)}m`, sx + 9, sy - 6);
+      if (lowaltFlags.labels) {
+        ctx.fillStyle = "rgba(210,230,245,.9)";
+        ctx.font = "10px sans-serif";
+        ctx.fillText(`${u.id} · ${Math.round(u.z)}m`, sx + 9, sy - 6);
+      }
     }
     ctx.restore();
+    canvas.dataset.lowaltPick = String(lowaltPick.length);
   }
 
   function drawSensors() {
@@ -604,8 +704,15 @@
     badge.className = `badge ${cls}`;
   }
 
-  function updateHeader(s) {
-    setStateBadge(s.state);
+  function updateHeader(s, historical) {
+    const live = liveState || s;
+    if (historical) {
+      const badge = $("stateBadge");
+      badge.textContent = "回放";
+      badge.className = "badge paused";
+    } else {
+      setStateBadge(s.state);
+    }
     $("simTime").textContent = fmtTime(s.sim_time);
     $("speedLabel").textContent = `${(s.speed || 1).toFixed(1)}×`;
     const lowalt = s.profile === "lowalt";
@@ -614,15 +721,35 @@
     if ($("vehCount").previousElementSibling) {
       $("vehCount").previousElementSibling.textContent = lowalt ? "在线 UAV" : "在线车辆";
     }
-    $("ghostCount").textContent = fmtInt((s.ghosts || []).length);
+    const ghostCount = $("ghostCount");
+    if (ghostCount) ghostCount.textContent = fmtInt((s.ghosts || []).length);
+    const legend = $("mapLegend");
+    if (legend) {
+      legend.innerHTML = lowalt
+        ? `<span><i class="dot uav"></i>UAV</span>
+           <span><i class="dot victim"></i>受攻击</span>
+           <span><i class="dot isac"></i>ISAC</span>
+           <span><i class="dot gnb"></i>gNB</span>
+           <span><i class="dot intruder"></i>非合作目标 <b id="intruderCount">0</b></span>`
+        : `<span><i class="dot car"></i>普通车辆</span>
+           <span><i class="dot truck"></i>大型车</span>
+           <span><i class="dot victim"></i>被攻击</span>
+           <span><i class="dot rsu"></i>RSU</span>
+           <span><i class="dot gnb"></i>gNB</span>
+           <span><i class="dot ghost"></i>幽灵目标 <b id="ghostCount">0</b></span>`;
+      if (lowalt) {
+        const ic = $("intruderCount");
+        if (ic) ic.textContent = fmtInt((s.intruders || []).length);
+      }
+    }
     $("runId").textContent = s.run_id ? `run: ${s.run_id}` : "未启动";
-    const running = s.state === "running";
-    const paused = s.state === "paused";
-    $("btnStart").disabled = !(s.state === "idle" || s.state === "stopped" || s.state === "error");
-    $("btnPause").disabled = !running;
-    $("btnResume").disabled = !paused;
+    const running = live.state === "running";
+    const paused = live.state === "paused";
+    $("btnStart").disabled = !(live.state === "idle" || live.state === "stopped" || live.state === "error");
+    $("btnPause").disabled = !running || historical;
+    $("btnResume").disabled = !paused || historical;
     $("btnStop").disabled = !(running || paused);
-    $("btnInject").disabled = !(running || paused);
+    $("btnInject").disabled = !(running || paused) || historical;
     $("mapHint").style.display = (s.state === "running" || s.state === "paused") ? "none" : "block";
   }
 
@@ -711,7 +838,7 @@
     }
 
     const det = s.detector || {};
-    const chains = det.chains || [];
+    const chains = (s.lowalt && s.lowalt.chains) || det.chains || [];
     const cl = $("chainList");
     cl.innerHTML = "";
     if (!chains.length) {
@@ -731,7 +858,136 @@
     }
   }
 
+  function updateLowaltPanel(s) {
+    const box = $("uavDetail");
+    if (!box) return;
+    const uavs = (s && s.uavs) || [];
+    if (!uavs.length) {
+      box.innerHTML = `<p class="muted small">低空场景启动后，点击地图上的 UAV 查看状态；非低空场景无数据。</p>`;
+      $("utmPlans").innerHTML = `<p class="muted small">暂无计划</p>`;
+      drawUavChart(null);
+      return;
+    }
+    let u = uavs.find((x) => x.id === selectedUav);
+    if (!u) { u = uavs[0]; selectedUav = u.id; }
+    const plan = ((s.utm && s.utm.plans) || []).find((p) => p.uav_id === u.id) || {};
+    const order = ((s.logi && s.logi.orders) || []).find((o) => o.uav_id === u.id) || {};
+    const flags = (u.flags || []).join(", ") || "正常";
+    const cls = (u.flags || []).length ? "bad" : "";
+    const res = plan.resolution || {};
+    box.innerHTML = `<div class="kv">
+      <span class="k">UAV</span><span class="v">${u.id}</span>
+      <span class="k">阶段</span><span class="v ${cls}">${u.phase} · ${flags}</span>
+      <span class="k">位置</span><span class="v">(${u.x.toFixed(1)}, ${u.y.toFixed(1)}) · ${u.z.toFixed(1)} m</span>
+      <span class="k">速度</span><span class="v">${(u.speed || 0).toFixed(2)} m/s</span>
+      <span class="k">电量</span><span class="v">${(u.battery_pct || 0).toFixed(1)} %</span>
+      <span class="k">C2 / RID</span><span class="v">${u.link_state} / ${u.rid_state}</span>
+      <span class="k">任务</span><span class="v">${u.mission_id || "—"} · wp ${u.waypoint_idx ?? "—"}</span>
+      <span class="k">计划</span><span class="v">${plan.plan_id || "—"} · rev ${plan.revision || 0}</span>
+      <span class="k">订单</span><span class="v">${order.order_id || "—"} · ${u.order_status || "—"}</span>
+      <span class="k">4D 调配</span><span class="v">${res.maneuver ? `${res.maneuver} · peer ${res.peer || "-"} · ${res.action || ""}` : "无"}</span>
+    </div>`;
+    const plans = ((s.utm && s.utm.plans) || []).slice().sort((a, b) => String(a.uav_id).localeCompare(String(b.uav_id)));
+    $("utmPlans").innerHTML = plans.length ? plans.map((p) => {
+      const r = p.resolution || {};
+      return `<div class="plan ${p.revision ? "revised" : ""}">
+        <div class="head"><b>${p.uav_id} · ${p.plan_id}</b><span>${p.status} · rev ${p.revision || 0}</span></div>
+        <div class="meta">${p.corridor_id || ""} · z ${p.z_min_m ?? "—"}–${p.z_max_m ?? "—"} m · ${p.auth_id || ""}</div>
+        ${r.maneuver ? `<div class="resolution">${r.action || ""} ${r.maneuver} · peer ${r.peer || "-"} · 间隔 ${r.separation_before_m ?? "-"}→${r.separation_after_m ?? "-"} m</div>` : ""}
+      </div>`;
+    }).join("") : `<p class="muted small">暂无计划</p>`;
+    drawUavChart(s, u.id);
+  }
+
+  function drawUavChart(s, uid) {
+    const c = $("uavChart");
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = c.getBoundingClientRect();
+    c.width = Math.max(1, Math.floor(rect.width * dpr));
+    c.height = Math.max(1, Math.floor(rect.height * dpr));
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = rect.width, h = rect.height;
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = "#0b1219"; g.fillRect(0, 0, w, h);
+    if (!s || !uid) {
+      g.fillStyle = "#7d8fa3"; g.font = "12px sans-serif";
+      g.fillText("选中 UAV 后显示高度/电量/速度", 12, h / 2);
+      return;
+    }
+    const now = Number(s.sim_time || 0);
+    let hist = history.filter((x) => x.t <= now + 1e-6 && x.t >= now - 60);
+    if (replay.active) hist = history.slice(0, replay.idx + 1).filter((x) => x.t >= now - 60);
+    const rows = hist.map((x) => {
+      const u = (x.snap.uavs || []).find((v) => v.id === uid);
+      return u ? { t: x.t, z: u.z, battery: u.battery_pct, speed: u.speed } : null;
+    }).filter(Boolean);
+    const padL = 34, padR = 36, padT = 12, padB = 18;
+    const plotW = Math.max(10, w - padL - padR);
+    const plotH = Math.max(10, h - padT - padB);
+    const t0 = rows.length ? rows[0].t : now - 60;
+    const t1 = rows.length ? rows[rows.length - 1].t : now;
+    const span = Math.max(1, t1 - t0);
+    const xOf = (t) => padL + (t - t0) / span * plotW;
+    const yZ = (v) => padT + plotH - Math.min(1, Math.max(0, v / 150)) * plotH;
+    const yB = (v) => padT + plotH - Math.min(1, Math.max(0, v / 100)) * plotH;
+    const yS = (v) => padT + plotH - Math.min(1, Math.max(0, v / 25)) * plotH;
+    g.strokeStyle = "rgba(90,120,150,.16)"; g.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + plotH * i / 4;
+      g.beginPath(); g.moveTo(padL, y); g.lineTo(padL + plotW, y); g.stroke();
+    }
+    const line = (key, fn, color) => {
+      if (!rows.length) return;
+      g.strokeStyle = color; g.lineWidth = 1.8; g.beginPath();
+      rows.forEach((r, i) => {
+        const x = xOf(r.t), y = fn(r[key]);
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      });
+      g.stroke();
+    };
+    line("z", yZ, "#61d6a5");
+    line("battery", yB, "#f0a93b");
+    line("speed", yS, "#50b4dc");
+    g.fillStyle = "#7d8fa3"; g.font = "10px sans-serif";
+    g.fillText("150m", 4, padT + 8);
+    g.fillText("0", 4, padT + plotH);
+    g.fillStyle = "#61d6a5"; g.fillText("高度", padL + 4, padT + 10);
+    g.fillStyle = "#f0a93b"; g.fillText("电量", padL + 40, padT + 10);
+    g.fillStyle = "#50b4dc"; g.fillText("速度", padL + 76, padT + 10);
+    g.fillStyle = "#7d8fa3";
+    g.fillText(`${t0.toFixed(1)}s`, padL, h - 4);
+    g.textAlign = "right"; g.fillText(`${t1.toFixed(1)}s`, padL + plotW, h - 4);
+    g.textAlign = "left";
+  }
+
   function updateEntities(s) {
+    if (s.profile === "lowalt") {
+      const uavs = s.uavs || [];
+      const affected = uavs.filter((u) => (u.flags || []).length).length;
+      const active = (s.attack_instances || []).filter((a) => a.started && !a.finished).length;
+      $("entitySummary").innerHTML = [
+        ["UAV 总数", uavs.length], ["受攻击", affected],
+        ["4D 调配", ((s.utm && s.utm.maneuvers) || []).length],
+        ["计划修订", ((s.utm && s.utm.plans) || []).filter((p) => p.revision).length],
+        ["订单", ((s.logi && s.logi.orders) || []).length],
+        ["活跃攻击源", active],
+      ].map(([k, v]) => `<div class="item"><span>${k}</span><b>${fmtInt(v)}</b></div>`).join("");
+      const tbody = $("vehicleTable").querySelector("tbody");
+      tbody.innerHTML = "";
+      const rows = uavs.slice().sort((a, b) => (b.flags || []).length - (a.flags || []).length
+        || a.id.localeCompare(b.id));
+      for (const u of rows) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${u.id}</td><td>${u.phase}</td>
+          <td class="num">${(u.speed || 0).toFixed(1)} m/s</td>
+          <td>${(u.flags || []).join(", ") || "—"}</td>`;
+        tr.onclick = () => { selectedUav = u.id; draw(); updateLowaltPanel(state); };
+        tbody.appendChild(tr);
+      }
+      return;
+    }
     const vehicles = s.vehicles || [];
     const counts = { car: 0, truck: 0, victim: 0 };
     for (const v of vehicles) {
@@ -805,7 +1061,31 @@
     while (list.children.length > 300) list.removeChild(list.lastChild);
   }
 
-  function updateAll(s) {
+  function recordHistory(s) {
+    if (!s || s.sim_time === undefined || s.sim_time === null) return;
+    const t = Number(s.sim_time);
+    const last = history[history.length - 1];
+    if (last && Math.abs(last.t - t) < 1e-6) { last.snap = s; return; }
+    if (last && t < last.t) return;
+    history.push({ t, snap: s });
+    if (history.length > 1800) history.splice(0, history.length - 1800);
+  }
+
+  function ingest(s) {
+    if (s.run_id !== currentRun) {
+      currentRun = s.run_id || null;
+      history = [];
+      replay.active = false; replay.playing = false; replay.idx = 0;
+      if (replay.timer) { clearInterval(replay.timer); replay.timer = null; }
+      selectedUav = null;
+    }
+    liveState = s;
+    recordHistory(s);
+    if (!replay.active) applyState(s, false);
+    updateReplayBar();
+  }
+
+  function applyState(s, historical) {
     state = s;
     if (!net && s.run_id && !netRequested) {
       netRequested = true;
@@ -814,21 +1094,81 @@
         else { netRequested = false; }
       }).catch(() => { netRequested = false; });
     }
-    updateHeader(s);
+    updateHeader(s, historical);
     updateStats(s);
     updateInfra(s);
     updateEntities(s);
     updateAttacks(s);
-    pushLogs(s);
-    if (s.error) pushLogs({ notes: [{ t: s.sim_time || 0, level: "alert", msg: `错误：${s.error}` }] });
+    updateLowaltPanel(s);
+    if (!historical) {
+      pushLogs(s);
+      if (s.error) pushLogs({ notes: [{ t: s.sim_time || 0, level: "alert", msg: `错误：${s.error}` }] });
+    }
     requestAnimationFrame(draw);
+  }
+
+  function updateReplayBar() {
+    const bar = $("replayBar");
+    const isLow = (liveState && liveState.profile === "lowalt")
+      || (state && state.profile === "lowalt");
+    bar.hidden = !isLow;
+    $("lowaltLayers").hidden = !isLow;
+    if (!isLow) return;
+    const r = $("replayRange");
+    r.max = String(Math.max(0, history.length - 1));
+    if (!replay.active) r.value = String(Math.max(0, history.length - 1));
+    else r.value = String(replay.idx);
+    $("replayPlay").textContent = replay.playing ? "❚❚" : "▶";
+    const cur = replay.active && history[replay.idx] ? history[replay.idx].t
+      : (history.length ? history[history.length - 1].t : 0);
+    const liveT = liveState ? Number(liveState.sim_time || 0) : cur;
+    $("replayTime").textContent = replay.active
+      ? `回放 ${cur.toFixed(1)} / ${liveT.toFixed(1)} s`
+      : `实时 ${liveT.toFixed(1)} s`;
+    $("replayLive").disabled = !replay.active;
+  }
+
+  function replayAt(idx) {
+    if (!history.length) return;
+    replay.active = true;
+    replay.idx = Math.max(0, Math.min(history.length - 1, idx));
+    applyState(history[replay.idx].snap, true);
+    updateReplayBar();
+  }
+
+  function goLive() {
+    replay.active = false;
+    replay.playing = false;
+    if (replay.timer) { clearInterval(replay.timer); replay.timer = null; }
+    if (liveState) applyState(liveState, false);
+    updateReplayBar();
+  }
+
+  function toggleReplay() {
+    if (!history.length) return;
+    if (!replay.active) replayAt(0);
+    replay.playing = !replay.playing;
+    if (replay.timer) { clearInterval(replay.timer); replay.timer = null; }
+    if (replay.playing) {
+      replay.timer = setInterval(() => {
+        if (replay.idx >= history.length - 1) {
+          replay.playing = false;
+          if (replay.timer) clearInterval(replay.timer);
+          replay.timer = null;
+          updateReplayBar();
+          return;
+        }
+        replayAt(replay.idx + 1);
+      }, 250);
+    }
+    updateReplayBar();
   }
 
   // ------------------------------------------------------------ controls
   async function post(path, body = {}) {
     try {
       const res = await api(path, "POST", body);
-      if (res && res.state !== undefined) updateAll(res);
+      if (res && res.state !== undefined) ingest(res);
       return res;
     } catch (err) {
       alert(err.message);
@@ -846,6 +1186,20 @@
   $("btnResume").onclick = () => post("/api/session/resume");
   $("btnStop").onclick = () => post("/api/session/stop");
   $("speedSelect").onchange = (e) => post("/api/session/speed", { speed: Number(e.target.value) });
+
+  $("replayRange").addEventListener("input", (e) => {
+    replay.playing = false;
+    if (replay.timer) { clearInterval(replay.timer); replay.timer = null; }
+    replayAt(Number(e.target.value));
+  });
+  $("replayPlay").onclick = toggleReplay;
+  $("replayLive").onclick = goLive;
+  document.querySelectorAll("#lowaltLayers input").forEach((el) => {
+    el.addEventListener("change", () => {
+      lowaltFlags[el.dataset.layer] = el.checked;
+      draw();
+    });
+  });
 
   $("attackAmplitude").oninput = (e) => {
     $("amplitudeOut").textContent = Number(e.target.value).toFixed(2);
@@ -889,6 +1243,10 @@
       btn.classList.add("active");
       $(`tab-${btn.dataset.tab}`).classList.add("active");
       if (btn.dataset.tab === "runs") { loadRuns(); loadStorage(); }
+      if (btn.dataset.tab === "lowalt") {
+        updateLowaltPanel(state);
+        requestAnimationFrame(() => drawUavChart(state, selectedUav));
+      }
     };
   });
 
@@ -1163,6 +1521,17 @@
     return best;
   }
 
+  function pickUav(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    let best = null, bestD = 16;
+    for (const u of lowaltPick) {
+      const d = Math.hypot(u.sx - mx, u.sy - my);
+      if (d < bestD) { bestD = d; best = u; }
+    }
+    return best;
+  }
+
   function pickGhost(ev) {
     if (!state) return null;
     const rect = canvas.getBoundingClientRect();
@@ -1193,6 +1562,23 @@
       return;
     }
     coreHover = null;
+    if (state && state.profile === "lowalt") {
+      const u = pickUav(ev);
+      if (u) {
+        hover = null;
+        const rect = canvas.getBoundingClientRect();
+        const live = (state.uavs || []).find((x) => x.id === u.id) || {};
+        tip.style.display = "block";
+        tip.style.left = `${ev.clientX - rect.left + 14}px`;
+        tip.style.top = `${ev.clientY - rect.top + 12}px`;
+        tip.innerHTML = `<b>${u.id}</b><br>阶段：${live.phase || "—"}<br>
+          高度：${(u.z || 0).toFixed(1)} m<br>电量：${(live.battery_pct || 0).toFixed(1)}%<br>
+          C2：${live.link_state || "—"} · RID：${live.rid_state || "—"}`;
+        canvas.style.cursor = "pointer";
+        return;
+      }
+      hover = null;
+    }
     const g = pickGhost(ev);
     if (g) {
       hover = null;
@@ -1228,13 +1614,28 @@
       if (tab) tab.click();
       return;
     }
+    if (state && state.profile === "lowalt") {
+      const u = pickUav(ev);
+      if (u) {
+        selectedUav = u.id;
+        selected = null;
+        const tab = document.querySelector("button[data-tab='lowalt']");
+        if (tab) tab.click();
+        updateLowaltPanel(state);
+        draw();
+      } else {
+        selectedUav = null;
+        draw();
+      }
+      return;
+    }
     const v = pickVehicle(ev);
     selected = v ? v.id : null;
     draw();
   });
 
   // ------------------------------------------------------------- init
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", () => { resize(); drawUavChart(state, selectedUav); });
 
   async function init() {
     resize();
@@ -1249,10 +1650,10 @@
     source.onopen = () => { $("connInfo").textContent = "实时连接已建立"; };
     source.onerror = () => { $("connInfo").textContent = "实时连接断开，正在重连…"; };
     source.onmessage = (ev) => {
-      try { updateAll(JSON.parse(ev.data)); } catch (e) { /* ignore */ }
+      try { ingest(JSON.parse(ev.data)); } catch (e) { /* ignore */ }
     };
     const snap = await api("/api/state");
-    if (snap) updateAll(snap);
+    if (snap) ingest(snap);
   }
 
   init();
