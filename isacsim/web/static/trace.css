@@ -429,3 +429,9 @@ table.watch-table tbody td:first-child { color: #dcebff; }
   .trace-injectbar select { flex: 1 1 220px; max-width: none; }
   .inject-hint { flex: 1 1 100%; text-align: left; }
 }
+
+/* v0.5.0: 场景切换 */
+.trace-brand { min-width: 560px; }
+.trace-brand h1 { white-space: nowrap; }
+#traceSceneSwitch { margin-left: 6px; }
+#traceSceneSwitch .scene-btn { padding: 6px 10px; }

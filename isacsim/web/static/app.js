@@ -1,4 +1,4 @@
-/* ISAC-SIM 控制台前端：Canvas 渲染 + SSE 状态 + REST 控制 */
+/* 5GA通感一体跨层攻击模拟演示平台 · 双场景控制台前端 */
 (() => {
   "use strict";
 
@@ -14,6 +14,7 @@
   let selectedUav = null;
   let hover = null;
   let liveState = null;
+  let webConfig = null;
   let currentRun = null;
   let history = [];
   const replay = { active: false, idx: 0, playing: false, timer: null };
@@ -129,10 +130,11 @@
 
   function draw() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
+    const htmlHint = $("mapHint") && $("mapHint").style.display !== "none";
     ctx.clearRect(0, 0, w, h);
     drawBackground();
     if (viewMode === "core") {
-      drawCoreOverlay(true);
+      if (!htmlHint) drawCoreOverlay(true);
       return;
     }
     if (state && state.profile === "lowalt") {
@@ -140,6 +142,7 @@
       return;
     }
     if (!net) {
+      if (htmlHint) return;
       if (viewMode === "overlay") drawCoreOverlay(false);
       else drawHint("等待路网数据…");
       return;
@@ -775,6 +778,8 @@
       const n = (a.campaigns || {})[key] || 0;
       const div = document.createElement("div");
       div.className = `type ${key}`;
+      if (webConfig && webConfig.scene === "road" && key.startsWith("U")) continue;
+      if (webConfig && webConfig.scene === "lowalt" && key.startsWith("A")) continue;
       div.innerHTML = `<span class="name">${key} · ${CAMPAIGN_NAMES[key]}</span><span class="count">${n}</span>`;
       box.appendChild(div);
     }
@@ -1180,7 +1185,6 @@
     seed: 11,
     duration: Number($("durationInput").value || 60),
     speed: Number($("speedSelect").value),
-    scene: $("sceneSelect") ? $("sceneSelect").value : "arterial",
   });
   $("btnPause").onclick = () => post("/api/session/pause");
   $("btnResume").onclick = () => post("/api/session/resume");
@@ -1637,9 +1641,65 @@
   // ------------------------------------------------------------- init
   window.addEventListener("resize", () => { resize(); drawUavChart(state, selectedUav); });
 
+  function applySceneConfig(cfg) {
+    webConfig = cfg || { scene: "road", peer_port: 8081 };
+    const scene = webConfig.scene === "lowalt" ? "lowalt" : "road";
+    document.body.dataset.scene = scene;
+    document.title = `${webConfig.system || "5GA通感一体跨层攻击模拟演示平台"} · ${scene === "road" ? "车联网" : "低空无人机"}`;
+    const h1 = document.querySelector(".brand h1");
+    if (h1 && webConfig.system) h1.textContent = webConfig.system;
+    const peer = `${location.protocol}//${location.hostname}:${webConfig.peer_port}/`;
+    const road = document.querySelector(".scene-btn[data-scene='road']");
+    const low = document.querySelector(".scene-btn[data-scene='lowalt']");
+    if (road) {
+      road.href = scene === "road" ? "#" : peer;
+      road.classList.toggle("active", scene === "road");
+      road.onclick = (ev) => { if (scene === "road") ev.preventDefault(); };
+    }
+    if (low) {
+      low.href = scene === "lowalt" ? "#" : peer;
+      low.classList.toggle("active", scene === "lowalt");
+      low.onclick = (ev) => { if (scene === "lowalt") ev.preventDefault(); };
+    }
+    const lowTab = document.querySelector(".tabs button[data-tab='lowalt']");
+    const lowPane = document.getElementById("tab-lowalt");
+    const groupA = document.getElementById("attackGroupA");
+    const groupU = document.getElementById("attackGroupU");
+    if (scene === "road") {
+      if (lowTab) lowTab.style.display = "none";
+      if (lowPane) lowPane.classList.remove("active");
+      if (groupU) groupU.style.display = "none";
+      if (groupA) groupA.style.display = "";
+      const prim = document.getElementById("attackGroupPrim");
+      if (prim) prim.style.display = "";
+      const attack = $("attackType");
+      if (attack && attack.value.startsWith("U")) attack.value = "A1";
+      const view = $("viewSwitch"); if (view) view.style.display = "flex";
+      const hint = $("mapHint");
+      if (hint) hint.textContent = "启动仿真后显示实时车辆与攻击叠加";
+    } else {
+      if (groupA) groupA.style.display = "none";
+      if (groupU) groupU.style.display = "";
+      const prim = document.getElementById("attackGroupPrim");
+      if (prim) prim.style.display = "none";
+      const attack = $("attackType");
+      if (attack && attack.value.startsWith("A")) attack.value = "U1";
+      const view = $("viewSwitch"); if (view) view.style.display = "none";
+      const coreLegend = $("coreLegend"); if (coreLegend) coreLegend.style.display = "none";
+      const hint = $("mapHint");
+      if (hint) hint.textContent = "启动仿真后显示低空 UAV、航路与 ISAC 覆盖";
+    }
+  }
+
   async function init() {
     resize();
     syncViewSwitch();
+    try {
+      const cfg = await api("/api/config");
+      applySceneConfig(cfg);
+    } catch (e) {
+      applySceneConfig({ scene: "road", peer_port: 8081 });
+    }
     try {
       const hw = await api("/api/hardware");
       const sumo = hw.sumo && !hw.sumo.error ? hw.sumo.version.split(" ").slice(-1)[0] : "未安装";

@@ -19,6 +19,7 @@
     stageExpandEvidence: false,
     flashTarget: null,
   };
+  let webConfig = null;
   let pending = null;
   let raf = 0;
   let stepBusy = false;
@@ -56,6 +57,15 @@
     TABS.flatMap((tab) => tab.groups.map((group) => [group, tab.id])),
   );
   const tabForTarget = (t) => TAB_BY_GROUP[t.group] || "overview";
+  function tabVisible(tab) {
+    if (!webConfig) return true;
+    if (webConfig.scene === "road") return tab.id !== "uav";
+    if (webConfig.scene === "lowalt") {
+      return !["sensing", "vehicles", "v2x"].includes(tab.id);
+    }
+    return true;
+  }
+  function visibleTabs() { return TABS.filter(tabVisible); }
   const targetMatches = (t, q) => !q
     || `${t.id} ${t.label} ${t.group}`.toLowerCase().includes(q);
 
@@ -625,12 +635,13 @@
 
   function renderTabs() {
     let active = state.tab;
-    if (!TABS.some((tab) => tab.id === active && tabCount(tab.id) > 0)) {
-      const first = TABS.find((tab) => tabCount(tab.id) > 0);
-      active = first ? first.id : TABS[0].id;
+    const tabs = visibleTabs();
+    if (!tabs.some((tab) => tab.id === active && tabCount(tab.id) > 0)) {
+      const first = tabs.find((tab) => tabCount(tab.id) > 0);
+      active = first ? first.id : tabs[0].id;
       state.tab = active;
     }
-    $("cardTabs").innerHTML = TABS.map((tab) => {
+    $("cardTabs").innerHTML = tabs.map((tab) => {
       const n = tabCount(tab.id);
       return `<button type="button" class="card-tab ${active === tab.id ? "active" : ""}"
         data-tab="${tab.id}" ${n ? "" : "disabled"}>${tab.label}<span>${n}</span></button>`;
@@ -648,7 +659,7 @@
     const q = state.filter.toLowerCase();
     let targets = tabTargets(state.tab).filter((t) => targetMatches(t, q));
     if (!targets.length && q) {
-      const alt = TABS.find((tab) => tabTargets(tab.id).some((t) => targetMatches(t, q)));
+      const alt = visibleTabs().find((tab) => tabTargets(tab.id).some((t) => targetMatches(t, q)));
       if (alt) {
         state.tab = alt.id;
         renderTabs();
@@ -840,7 +851,6 @@
       Number((state.snap && state.snap.duration_s) || 60)));
     const res = await post("/api/session/start", {
       seed: 11, duration, speed: 1,
-      scene: ($("traceScene") && $("traceScene").value) || "arterial",
     });
     if (res) {
       toast(`仿真已启动（${duration}s）；点“冻结”后注入攻击`);
@@ -927,6 +937,32 @@
     }
   });
 
+  function applySceneConfig(cfg) {
+    webConfig = cfg || { scene: "road", peer_port: 8081 };
+    const scene = webConfig.scene === "lowalt" ? "lowalt" : "road";
+    document.body.dataset.scene = scene;
+    state.tab = "overview";
+    document.title = `${webConfig.system || "5GA通感一体跨层攻击模拟演示平台"} · 运行追踪`;
+    const peer = `${location.protocol}//${location.hostname}:${webConfig.peer_port}/trace`;
+    for (const btn of document.querySelectorAll("#traceSceneSwitch .scene-btn")) {
+      const target = btn.dataset.scene;
+      btn.href = target === scene ? "#" : peer;
+      btn.classList.toggle("active", target === scene);
+      btn.onclick = (ev) => { if (target === scene) ev.preventDefault(); };
+    }
+    const ga = $("traceGroupA"), gu = $("traceGroupU");
+    if (scene === "road") {
+      if (gu) gu.style.display = "none";
+      if (ga) ga.style.display = "";
+      if ($("attackType") && $("attackType").value.startsWith("U")) $("attackType").value = "A1";
+    } else {
+      if (ga) ga.style.display = "none";
+      if (gu) gu.style.display = "";
+      if ($("attackType") && $("attackType").value.startsWith("A")) $("attackType").value = "U1";
+    }
+    updateAttackHint();
+  }
+
   // -------------------------------------------------------------- SSE
   function connect() {
     if (!window.EventSource) {
@@ -941,6 +977,10 @@
     es.onerror = () => { $("connInfo").textContent = "连接中断，正在重连…"; };
   }
 
-  refresh();
-  connect();
+  (async () => {
+    try { applySceneConfig(await api("/api/config")); }
+    catch (e) { applySceneConfig({ scene: "road", peer_port: 8081 }); }
+    refresh();
+    connect();
+  })();
 })();

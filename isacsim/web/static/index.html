@@ -3,17 +3,21 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>ISAC-SIM · 车联网跨层攻击模拟控制台</title>
+<title>5GA通感一体跨层攻击模拟演示平台</title>
 <link rel="stylesheet" href="/static/style.css"/>
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
-    <span class="logo">ISAC</span>
-    <div>
-      <h1>车联网跨层攻击模拟环境</h1>
+    <span class="logo">5GA</span>
+    <div class="brand-text">
+      <h1>5GA通感一体跨层攻击模拟演示平台</h1>
       <p class="muted" id="runId">未启动</p>
     </div>
+    <nav class="scene-switch" id="sceneSwitch" aria-label="场景切换">
+      <a class="scene-btn" data-scene="road" href="#">车联网</a>
+      <a class="scene-btn" data-scene="lowalt" href="#">低空无人机</a>
+    </nav>
   </div>
   <div class="status">
     <span id="stateBadge" class="badge idle">未启动</span>
@@ -29,12 +33,6 @@
     <a class="trace-link" href="/trace" title="打开运行追踪页">运行追踪</a>
     <label class="speedbox">时长
       <input id="durationInput" type="number" min="5" max="600" value="60" style="width:64px"/> s
-    </label>
-    <label class="speedbox">场景
-      <select id="sceneSelect">
-        <option value="arterial">城市干道</option>
-        <option value="lowalt">低空物流</option>
-      </select>
     </label>
     <label class="speedbox">倍速
       <select id="speedSelect">
@@ -160,7 +158,7 @@
       <form id="attackForm" class="form">
         <label>攻击类型
           <select id="attackType">
-            <optgroup label="跨层攻击剧本">
+            <optgroup label="跨层攻击剧本" id="attackGroupA">
               <option value="A1">A1 感知篡改 → 通信拥塞</option>
               <option value="A2">A2 物理欺骗 + 控制误导</option>
               <option value="A3">A3 跨层隐蔽（雷达回波渐偏）</option>
@@ -172,7 +170,7 @@
               <option value="A9">A9 平台越权/云控注入</option>
               <option value="A10">A10 跨层隐蔽组合</option>
             </optgroup>
-            <optgroup label="低空攻击剧本">
+            <optgroup label="低空攻击剧本" id="attackGroupU">
               <option value="U1">U1 GNSS 欺骗</option>
               <option value="U2">U2 C2 越权指令</option>
               <option value="U3">U3 遥测/RID 篡改</option>
@@ -180,7 +178,7 @@
               <option value="U5">U5 GNSS+C2 复合</option>
               <option value="U6">U6 遥测+RID+C2 复合</option>
             </optgroup>
-            <optgroup label="单体攻击原语">
+            <optgroup label="单体攻击原语" id="attackGroupPrim">
               <option value="ghost_object">伪造感知目标</option>
               <option value="range_bias">雷达距离偏置</option>
               <option value="echo_suppress">雷达回波删除</option>

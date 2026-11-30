@@ -353,7 +353,7 @@ footer {
 
 /* v0.4.0: low-alt replay / layers / detail / charts */
 .replaybar {
-  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%);
   display: flex; align-items: center; gap: 10px;
   padding: 8px 12px; border-radius: 10px;
   background: rgba(13,19,26,.92); border: 1px solid var(--line);
@@ -395,3 +395,44 @@ footer {
 .type.U4 { border-left-color: #b07ae0; }
 .type.U5 { border-left-color: #e05a5a; }
 .type.U6 { border-left-color: #3fc8e0; }
+
+/* v0.5.0: 双场景切换与独立控制台 */
+.brand { min-width: 520px; }
+.brand-text { min-width: 0; }
+.brand h1 { white-space: nowrap; }
+.scene-switch {
+  display: flex; align-items: center; gap: 6px;
+  margin-left: 10px; padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.scene-btn {
+  padding: 7px 12px; border-radius: 8px; text-decoration: none;
+  color: var(--muted); border: 1px solid var(--line);
+  background: var(--panel-2); font-size: 12px; white-space: nowrap;
+  transition: .15s;
+}
+.scene-btn:hover { color: var(--text); border-color: #3b6b95; background: #1b3045; }
+.scene-btn.active {
+  color: #04121f; border-color: transparent;
+  background: linear-gradient(135deg, #61d6a5, #50b4dc);
+  font-weight: 600;
+}
+@media (max-width: 1320px) {
+  .brand { min-width: 420px; }
+  .brand h1 { font-size: 13px; }
+  .scene-btn { padding: 6px 9px; }
+}
+
+@media (max-width: 1320px) {
+  .brand { min-width: 0; flex: 0 1 auto; }
+  .brand p { display: none; }
+  .brand h1 { font-size: 12px; }
+  .scene-switch { margin-left: 6px; padding-left: 6px; gap: 4px; }
+  .scene-btn { padding: 5px 8px; font-size: 11px; }
+  .status { gap: 10px; }
+  .metric { white-space: nowrap; }
+  .badge { white-space: nowrap; }
+  .controls { gap: 5px; }
+  .controls > button { padding: 6px 9px; font-size: 12px; }
+  .speedbox { font-size: 11px; }
+}
