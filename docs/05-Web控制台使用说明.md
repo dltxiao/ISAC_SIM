@@ -3,6 +3,9 @@
 ## 1 启动
 
 ```bash
+# 日常重启（推荐；自动停旧进程并探活两个场景）
+./sim_start.sh --host 127.0.0.1 --port 8080 --lowalt-port 8081
+# 或直接启动
 .venv/bin/python -m isacsim web --dual --host 127.0.0.1 --port 8080 --lowalt-port 8081
 ```
 

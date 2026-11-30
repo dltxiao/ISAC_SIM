@@ -36,6 +36,9 @@ python3 -m venv .venv
 .venv/bin/python -m isacsim info
 
 # 4. 启动双场景控制台（两个独立进程/端口）
+# 日常重启推荐用脚本（会停旧进程、等端口释放、探活两个场景）：
+./sim_start.sh --port 8080 --lowalt-port 8081
+# 或直接启动：
 .venv/bin/python -m isacsim web --dual --port 8080 --lowalt-port 8081
 # 车联网控制台：http://127.0.0.1:8080
 # 低空控制台：  http://127.0.0.1:8081
