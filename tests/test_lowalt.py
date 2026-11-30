@@ -25,6 +25,7 @@ def test_lowalt_profile_and_config():
     scene = _scene(1.0)
     assert scene.profile == "lowalt"
     assert scene.airspace is not None
+    assert scene.airspace.bounds.zmax == 300.0
     assert len(scene.uavs.fleet) == 4
     with pytest.raises(ConfigError):
         scene_from_dict({"profile": "lowalt", "sensors": [

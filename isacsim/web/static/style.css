@@ -436,3 +436,5 @@ footer {
   .controls > button { padding: 6px 9px; font-size: 12px; }
   .speedbox { font-size: 11px; }
 }
+
+.layer-note { flex-basis: 100%; color: var(--muted); font-size: 10px; border-top: 1px solid var(--line); padding-top: 5px; }

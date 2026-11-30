@@ -139,6 +139,11 @@
     }
     if (state && state.profile === "lowalt") {
       drawLowAlt();
+      if (viewMode === "overlay") {
+        ctx.fillStyle = "rgba(6,12,18,.38)";
+        ctx.fillRect(0, 0, w, h);
+        drawCoreOverlay(false, 112);
+      }
       return;
     }
     if (!net) {
@@ -222,7 +227,8 @@
     const ox = (w - (b.xmax - b.xmin) * scale) / 2;
     const oy = (h - (b.ymax - b.ymin) * scale) / 2;
     const pt = (x, y) => [ox + (x - b.xmin) * scale, oy + (b.ymax - y) * scale];
-    const altScale = Math.max(0.06, scale * 0.55);
+    const zmax = Math.max(1.0, Number(b.zmax) || 300.0);
+    const altScale = Math.min(0.95, (h * 0.34) / zmax);
     const pt3 = (x, y, z) => {
       const [sx, sy] = pt(x, y);
       return [sx, sy - Math.max(0, Number(z) || 0) * altScale];
@@ -236,12 +242,15 @@
     // 高度刻度（右侧，0–150 m）
     ctx.fillStyle = "rgba(125,143,163,.75)";
     ctx.font = "9px sans-serif";
-    for (let z = 0; z <= 150; z += 50) {
+    for (let z = 0; z <= zmax + 1e-6; z += 50) {
       const y = oy + (b.ymax - b.ymin) * scale - z * altScale;
       ctx.strokeStyle = "rgba(90,140,170,.12)";
       ctx.beginPath(); ctx.moveTo(ox, y); ctx.lineTo(ox + (b.xmax - b.xmin) * scale, y); ctx.stroke();
       ctx.fillText(`${z}m`, ox + (b.xmax - b.xmin) * scale + 4, y + 3);
     }
+    ctx.fillStyle = "rgba(125,143,163,.75)";
+    ctx.font = "9px sans-serif";
+    ctx.fillText("高度 z / m", ox + (b.xmax - b.xmin) * scale + 4, oy - 4);
 
     if (lowaltFlags.corridors) {
       for (const c of air.corridors || []) {
@@ -312,7 +321,7 @@
         if (lowaltFlags.labels) {
           ctx.fillStyle = "rgba(150,175,200,.7)";
           ctx.font = "10px sans-serif";
-          ctx.fillText(s.id, sx + 5, sy - 5);
+          ctx.fillText(`${s.id} · 覆盖 ${((s.range || 0) / 1000).toFixed(1)} km`, sx + 5, sy - 5);
         }
       }
     }
@@ -610,7 +619,7 @@
     coreBoxes.push({ id, x, y, w, h, node, status });
   }
 
-  function drawCoreOverlay(full) {
+  function drawCoreOverlay(full, bottom_offset = 18) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     coreBoxes = [];
     if (!state) {
@@ -628,7 +637,7 @@
     const pw = full ? Math.min(w * 0.86, 980) : Math.min(Math.max(430, w * 0.32), 520);
     const ph = full ? Math.min(h * 0.78, 620) : Math.min(Math.max(270, h * 0.32), 330);
     const px = full ? (w - pw) / 2 : w - pw - margin;
-    const py = full ? (h - ph) / 2 : h - ph - margin;
+    const py = full ? (h - ph) / 2 : h - ph - bottom_offset;
     const scale = full ? 1.18 : 0.90;
 
     ctx.save();
@@ -731,7 +740,7 @@
       legend.innerHTML = lowalt
         ? `<span><i class="dot uav"></i>UAV</span>
            <span><i class="dot victim"></i>受攻击</span>
-           <span><i class="dot isac"></i>ISAC</span>
+           <span><i class="dot isac"></i>ISAC 覆盖圈</span>
            <span><i class="dot gnb"></i>gNB</span>
            <span><i class="dot intruder"></i>非合作目标 <b id="intruderCount">0</b></span>`
         : `<span><i class="dot car"></i>普通车辆</span>
@@ -935,7 +944,8 @@
     const t1 = rows.length ? rows[rows.length - 1].t : now;
     const span = Math.max(1, t1 - t0);
     const xOf = (t) => padL + (t - t0) / span * plotW;
-    const yZ = (v) => padT + plotH - Math.min(1, Math.max(0, v / 150)) * plotH;
+    const zmax = Math.max(1.0, Number((s.airspace && s.airspace.bounds && s.airspace.bounds.zmax) || 300));
+    const yZ = (v) => padT + plotH - Math.min(1, Math.max(0, v / zmax)) * plotH;
     const yB = (v) => padT + plotH - Math.min(1, Math.max(0, v / 100)) * plotH;
     const yS = (v) => padT + plotH - Math.min(1, Math.max(0, v / 25)) * plotH;
     g.strokeStyle = "rgba(90,120,150,.16)"; g.lineWidth = 1;
@@ -956,7 +966,7 @@
     line("battery", yB, "#f0a93b");
     line("speed", yS, "#50b4dc");
     g.fillStyle = "#7d8fa3"; g.font = "10px sans-serif";
-    g.fillText("150m", 4, padT + 8);
+    g.fillText(`${Math.round(zmax)}m`, 4, padT + 8);
     g.fillText("0", 4, padT + plotH);
     g.fillStyle = "#61d6a5"; g.fillText("高度", padL + 4, padT + 10);
     g.fillStyle = "#f0a93b"; g.fillText("电量", padL + 40, padT + 10);
@@ -1117,7 +1127,9 @@
     const isLow = (liveState && liveState.profile === "lowalt")
       || (state && state.profile === "lowalt");
     bar.hidden = !isLow;
-    $("lowaltLayers").hidden = !isLow;
+    $("lowaltLayers").hidden = !isLow || viewMode === "core";
+    const legendEl = $("mapLegend");
+    if (legendEl && isLow) legendEl.style.display = viewMode === "core" ? "none" : "flex";
     if (!isLow) return;
     const r = $("replayRange");
     r.max = String(Math.max(0, history.length - 1));
@@ -1233,6 +1245,10 @@
       b.classList.toggle("active", b.dataset.view === viewMode);
     });
     $("coreLegend").style.display = viewMode === "road" ? "none" : "flex";
+    const layers = $("lowaltLayers");
+    if (layers && state && state.profile === "lowalt") layers.hidden = viewMode === "core";
+    const legend = $("mapLegend");
+    if (legend && state && state.profile === "lowalt") legend.style.display = viewMode === "core" ? "none" : "flex";
     draw();
   }
 
@@ -1674,7 +1690,12 @@
       if (prim) prim.style.display = "";
       const attack = $("attackType");
       if (attack && attack.value.startsWith("U")) attack.value = "A1";
-      const view = $("viewSwitch"); if (view) view.style.display = "flex";
+      const view = $("viewSwitch");
+      if (view) {
+        view.style.display = "flex";
+        const labels = { road: "路网", overlay: "叠加", core: "核心网" };
+        view.querySelectorAll("button").forEach((b) => { b.textContent = labels[b.dataset.view]; });
+      }
       const hint = $("mapHint");
       if (hint) hint.textContent = "启动仿真后显示实时车辆与攻击叠加";
     } else {
@@ -1684,11 +1705,17 @@
       if (prim) prim.style.display = "none";
       const attack = $("attackType");
       if (attack && attack.value.startsWith("A")) attack.value = "U1";
-      const view = $("viewSwitch"); if (view) view.style.display = "none";
-      const coreLegend = $("coreLegend"); if (coreLegend) coreLegend.style.display = "none";
+      const view = $("viewSwitch");
+      if (view) {
+        view.style.display = "flex";
+        const labels = { road: "空域", overlay: "叠加", core: "核心网" };
+        view.querySelectorAll("button").forEach((b) => { b.textContent = labels[b.dataset.view]; });
+      }
+      viewMode = "road";
       const hint = $("mapHint");
       if (hint) hint.textContent = "启动仿真后显示低空 UAV、航路与 ISAC 覆盖";
     }
+    syncViewSwitch();
   }
 
   async function init() {

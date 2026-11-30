@@ -146,7 +146,7 @@ class BoundsCfg:
     ymin: float = 0.0
     xmax: float = 2000.0
     ymax: float = 1500.0
-    zmax: float = 150.0
+    zmax: float = 300.0
 
     def __post_init__(self) -> None:
         if not (self.xmin < self.xmax and self.ymin < self.ymax and self.zmax > 0):
