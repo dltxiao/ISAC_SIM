@@ -295,24 +295,27 @@ class TraceService:
     def _build_global_targets(self) -> None:
         self._target("scene:summary", "struct", "Scene", "Scene · summary",
                      description="仿真时间、车辆、攻击、告警总览", order=0)
-        for i, sensor in enumerate(self.sim.scene.sensors):
-            self._target(f"sensor:{sensor.id}.objects", "table", "Sensors",
-                         f"{sensor.id} · sensing.objects",
-                         description=f"{sensor.id} 输出的目标列表（post-hook）",
-                         fields=SENSOR_FIELDS, key_field="object_id",
-                         order=10 + i)
-        self._target("veh:fleet", "table", "Vehicles", "Fleet · vehicles",
-                     description="在线车辆；默认按受影响/ID 排序",
-                     fields=FLEET_FIELDS, key_field="id", order=30)
-        self._target("uav:fleet", "table", "UAV", "Fleet · UAVs",
-                     description="低空 UAV 真值/上报状态；与 state.snapshot 分开",
-                     fields=UAV_FIELDS, key_field="id", order=32)
-        self._target("net:pc5", "struct", "Network", "PC5 · link metrics",
-                     description="信道负载与链路质量", order=40)
-        self._target("v2x:cpm", "table", "V2X", "CPM · broadcast summary",
-                     description="每个 sender 的最近一条 CPM 摘要；objects 最多 12 条，"
-                                 "object_count 是全量条数",
-                     fields=CPM_FIELDS, key_field="sender", order=42)
+        profile = self.sim.scene.profile
+        if profile != "lowalt":
+            for i, sensor in enumerate(self.sim.scene.sensors):
+                self._target(f"sensor:{sensor.id}.objects", "table", "Sensors",
+                             f"{sensor.id} · sensing.objects",
+                             description=f"{sensor.id} 输出的目标列表（post-hook）",
+                             fields=SENSOR_FIELDS, key_field="object_id",
+                             order=10 + i)
+            self._target("veh:fleet", "table", "Vehicles", "Fleet · vehicles",
+                         description="在线车辆；默认按受影响/ID 排序",
+                         fields=FLEET_FIELDS, key_field="id", order=30)
+            self._target("net:pc5", "struct", "Network", "PC5 · link metrics",
+                         description="信道负载与链路质量", order=40)
+            self._target("v2x:cpm", "table", "V2X", "CPM · broadcast summary",
+                         description="每个 sender 的最近一条 CPM 摘要；objects 最多 12 条，"
+                                     "object_count 是全量条数",
+                         fields=CPM_FIELDS, key_field="sender", order=42)
+        if profile != "road":
+            self._target("uav:fleet", "table", "UAV", "Fleet · UAVs",
+                         description="低空 UAV 真值/上报状态；与 state.snapshot 分开",
+                         fields=UAV_FIELDS, key_field="id", order=32)
         self._target("det:alerts", "event", "Detection", "Detector · alerts",
                      description="参考检测器的最近告警", order=50)
         self._target("defense:actions", "event", "Defense", "Defense · actions",

@@ -16,14 +16,20 @@ from fastapi.staticfiles import StaticFiles
 from .. import __version__
 from ..config import ROOT
 from ..trace.profiles import profile_ids
-from .session import MANAGER, SessionError
+from .session import MANAGER, SessionError, normalize_scene
 from .storage import StorageBusy, StorageError, StorageService
 
 STATIC = Path(__file__).resolve().parent / "static"
 
 
-def create_app(storage_root: str | Path | None = None) -> FastAPI:
-    app = FastAPI(title="ISAC-SIM 控制台", version=__version__)
+def create_app(storage_root: str | Path | None = None,
+               scene_name: str = "road", peer_port: int | None = None) -> FastAPI:
+    scene = normalize_scene(scene_name)
+    MANAGER.configure(scene)
+    if peer_port is None:
+        peer_port = 8081 if scene == "road" else 8080
+    system_name = "5GA通感一体跨层攻击模拟演示平台"
+    app = FastAPI(title=system_name, version=__version__)
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
     storage = StorageService(storage_root or (ROOT / "out"))
 
@@ -35,6 +41,16 @@ def create_app(storage_root: str | Path | None = None) -> FastAPI:
     def trace_page() -> FileResponse:
         return FileResponse(STATIC / "trace.html")
 
+    @app.get("/api/config")
+    def web_config() -> dict[str, Any]:
+        return {
+            "system": system_name,
+            "scene": scene,
+            "scene_name": "车联网" if scene == "road" else "低空无人机",
+            "peer_port": int(peer_port),
+            "profile": "iov" if scene == "road" else "lowalt",
+        }
+
     @app.get("/api/hardware")
     def hardware() -> dict[str, Any]:
         return MANAGER.hardware()
@@ -42,8 +58,10 @@ def create_app(storage_root: str | Path | None = None) -> FastAPI:
     @app.get("/api/scenes")
     def scenes() -> list[dict[str, Any]]:
         return [
-            {"id": "arterial", "name": "城市干道（400 m，3 RSU + 1 gNB）"},
-            {"id": "lowalt", "name": "低空物流（2 km 空域，UAV + ISAC）"},
+            {"id": "road", "name": "车联网（城市干道，RSU + gNB）",
+             "active": scene == "road"},
+            {"id": "lowalt", "name": "低空无人机（物流空域，UAV + ISAC）",
+             "active": scene == "lowalt"},
         ]
 
     @app.get("/api/trace/capabilities")
@@ -145,8 +163,7 @@ def create_app(storage_root: str | Path | None = None) -> FastAPI:
         return MANAGER.runs()
 
     def _protect() -> list[Path]:
-        active = MANAGER.active_run_dir()
-        return [active] if active is not None else []
+        return MANAGER.active_run_dirs()
 
     @app.get("/api/storage")
     def storage_summary() -> dict[str, Any]:
@@ -189,7 +206,7 @@ def create_app(storage_root: str | Path | None = None) -> FastAPI:
                 seed=int(body.get("seed", 11)),
                 speed=float(body.get("speed", 1.0)),
                 duration=float(body.get("duration", 60.0)),
-                scene=str(body.get("scene", "arterial")),
+                scene=scene,
             )
         except SessionError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -248,12 +265,16 @@ def _guard(fn):
         raise HTTPException(409, str(exc)) from exc
 
 
-def serve(host: str = "127.0.0.1", port: int = 8080, scene_name: str = "arterial",
-          open_browser: bool = False) -> None:
+def serve(host: str = "127.0.0.1", port: int = 8080, scene_name: str = "road",
+          peer_port: int | None = None, open_browser: bool = False) -> None:
     import uvicorn
 
+    scene = normalize_scene(scene_name)
+    if peer_port is None:
+        peer_port = 8081 if scene == "road" else 8080
     url = f"http://{host}:{port}"
-    print(f"[isacsim] Web 控制台：{url}")
+    print(f"[isacsim] {scene} 控制台：{url}（另一场景端口 {peer_port}）")
     if open_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    uvicorn.run(create_app(), host=host, port=port, log_level="warning")
+    uvicorn.run(create_app(scene_name=scene, peer_port=peer_port),
+                host=host, port=port, log_level="warning")

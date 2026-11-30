@@ -455,8 +455,9 @@ class Simulation:
         if self.airspace is not None:
             for u in self.airspace.uavs().values():
                 rt = self.airspace.runtime(u.uav_id)
-                plan = (self.utm.plans_for(u.uav_id)[0]
-                        if self.utm is not None else {})
+                plans = (self.utm.plans_for(u.uav_id)
+                         if self.utm is not None else [])
+                plan = plans[0] if plans else {}
                 order = None
                 if self.logistics is not None:
                     order = next((o for o in self.logistics.orders.values()

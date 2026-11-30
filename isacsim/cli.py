@@ -247,12 +247,51 @@ def cmd_clean(args) -> int:
 def cmd_web(args) -> int:
     from .web.api import serve
 
-    serve(host=args.host, port=args.port, scene_name=args.scene, open_browser=args.open)
-    return 0
+    if not args.dual:
+        serve(host=args.host, port=args.port, scene_name=args.scene,
+              peer_port=args.peer_port, open_browser=args.open)
+        return 0
+
+    import subprocess
+    import sys
+    import time
+    import webbrowser
+
+    road_port, lowalt_port = int(args.port), int(args.lowalt_port)
+    if road_port == lowalt_port:
+        print("[isacsim] --port 与 --lowalt-port 不能相同", file=sys.stderr)
+        return 2
+    base = [sys.executable, "-m", "isacsim", "web", "--host", args.host]
+    procs = [
+        subprocess.Popen(base + ["--scene", "road", "--port", str(road_port),
+                                 "--peer-port", str(lowalt_port)]),
+        subprocess.Popen(base + ["--scene", "lowalt", "--port", str(lowalt_port),
+                                 "--peer-port", str(road_port)]),
+    ]
+    road_url = f"http://{args.host}:{road_port}"
+    lowalt_url = f"http://{args.host}:{lowalt_port}"
+    print(f"[isacsim] 双场景控制台：车联网 {road_url} · 低空无人机 {lowalt_url}")
+    if args.open:
+        webbrowser.open(road_url)
+    try:
+        while all(p.poll() is None for p in procs):
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.terminate()
+        for p in procs:
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+    return 0 if all(p.returncode in (0, -15) for p in procs) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="isacsim", description="车联网跨层攻击模拟环境")
+    parser = argparse.ArgumentParser(prog="isacsim", description="5GA通感一体跨层攻击模拟演示平台")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("info", help="硬件、SUMO 与容量包络")
@@ -330,10 +369,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="以 JSON 输出")
     p.set_defaults(func=cmd_clean)
 
-    p = sub.add_parser("web", help="启动 Web 控制台")
+    p = sub.add_parser("web", help="启动 Web 控制台（车联网/低空无人机）")
     p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8080)
-    p.add_argument("--scene", default="arterial")
+    p.add_argument("--port", type=int, default=8080, help="本场景端口；--dual 时为车联网端口")
+    p.add_argument("--scene", default="road", choices=["road", "lowalt", "arterial", "lowalt_logistics"],
+                   help="单场景模式：road/arterial 或 lowalt")
+    p.add_argument("--peer-port", type=int, default=None,
+                   help="单场景模式：另一场景端口，用于顶栏场景按钮跳转")
+    p.add_argument("--dual", action="store_true",
+                   help="启动两个独立进程/端口（车联网 + 低空无人机）")
+    p.add_argument("--lowalt-port", type=int, default=8081,
+                   help="--dual 时低空无人机端口")
     p.add_argument("--open", action="store_true")
     p.set_defaults(func=cmd_web)
 

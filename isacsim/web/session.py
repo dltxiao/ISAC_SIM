@@ -18,25 +18,41 @@ class SessionError(RuntimeError):
     pass
 
 
+def normalize_scene(scene: str | None) -> str:
+    """Web 场景名归一到 road / lowalt。"""
+    text = str(scene or "road").lower()
+    if text in ("lowalt", "lowalt_logistics", "uav"):
+        return "lowalt"
+    return "road"
+
+
 class SessionManager:
     def __init__(self) -> None:
         self.lock = threading.RLock()
+        self.scene_name = "road"
         self.sim: Simulation | None = None
         self.thread: threading.Thread | None = None
         self.run_dir: Path | None = None
 
     # ------------------------------------------------------------------
+    def configure(self, scene: str | None) -> None:
+        """绑定本进程的场景；一个 Web 进程只服务一个场景。"""
+        with self.lock:
+            self.scene_name = normalize_scene(scene)
+
     def start(self, *, seed: int = 11, speed: float = 1.0,
-              duration: float = 60.0, scene: str = "arterial") -> dict[str, Any]:
+              duration: float = 60.0, scene: str | None = None) -> dict[str, Any]:
         with self.lock:
             if self.thread is not None and self.thread.is_alive():
                 raise SessionError("已有会话在运行，请先停止")
-            if scene in ("lowalt", "lowalt_logistics"):
+            # 进程绑定场景优先，忽略请求体里的 scene，避免一个端口混跑两个场景。
+            scene = self.scene_name
+            if scene == "lowalt":
                 scn = load_scene(ROOT / "configs/scenes/lowalt_logistics.yaml")
                 scn.name = "lowalt_logistics"
             else:
                 scn = default_scene(seed=seed)
-                scn.name = scene
+                scn.name = "arterial"
             scn.seed = seed
             scn.duration_s = float(duration)
             scn.streams.jsonl = True
@@ -49,6 +65,12 @@ class SessionManager:
                              trace=True)
             self.sim = sim
             self.run_dir = out
+            try:
+                marker_dir = ROOT / "out" / "web"
+                marker_dir.mkdir(parents=True, exist_ok=True)
+                (marker_dir / f".active-{self.scene_name}").write_text(run_id, encoding="utf-8")
+            except OSError:
+                pass
             self.thread = threading.Thread(target=sim.run, name="isacsim-sim", daemon=True)
             self.thread.start()
             return self.snapshot()
@@ -72,6 +94,12 @@ class SessionManager:
             self.sim.request_stop()
             if self.thread is not None:
                 self.thread.join(timeout=8)
+            try:
+                marker = ROOT / "out" / "web" / f".active-{self.scene_name}"
+                if marker.exists() and marker.read_text(encoding="utf-8").strip() == self.sim.run_id:
+                    marker.unlink(missing_ok=True)
+            except OSError:
+                pass
             return self.snapshot()
 
     def set_speed(self, speed: float) -> dict[str, Any]:
@@ -97,13 +125,17 @@ class SessionManager:
     # ------------------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
         if self.sim is None:
-            return {"state": "idle", "vehicles": [], "ghosts": [], "records_total": 0,
+            return {"state": "idle", "scene": self.scene_name,
+                    "profile": "iov" if self.scene_name == "road" else "lowalt",
+                    "vehicles": [], "uavs": [], "intruders": [], "ghosts": [],
+                    "records_total": 0,
                     "bytes_total": 0, "streams": {}, "attacks": {}, "attack_instances": [],
                     "alerts": {}, "alert_total": 0, "latency_ms": {}, "truth_events": 0,
                     "sim_time": 0.0, "duration_s": 0.0, "run_id": None}
         snap = self.sim.snapshot()
         snap["run_id"] = self.sim.run_id
         snap["speed"] = self.sim.speed
+        snap["scene"] = self.scene_name
         if self.thread is not None and self.thread.is_alive() and snap["state"] == "idle":
             snap["state"] = "starting"
         return snap
@@ -146,6 +178,23 @@ class SessionManager:
         if self.sim.state in ("running", "paused", "starting"):
             return self.run_dir
         return None
+
+    def active_run_dirs(self) -> list[Path]:
+        """跨进程保护：本进程 + 另一场景进程正在写入的 Web run 目录。"""
+        out: list[Path] = []
+        current = self.active_run_dir()
+        if current is not None:
+            out.append(current)
+        base = ROOT / "out" / "web"
+        try:
+            for marker in base.glob(".active-*"):
+                run_id = marker.read_text(encoding="utf-8").strip()
+                path = base / run_id
+                if run_id and path.is_dir() and path not in out:
+                    out.append(path)
+        except OSError:
+            pass
+        return out
 
     def hardware(self) -> dict[str, Any]:
         hw = hardware_info()

@@ -62,6 +62,10 @@ def test_trace_lowalt_watch_targets_and_frames():
     assert "state:snapshots" in ids
     assert "chain:events" in ids
     assert "def:actions" in ids
+    # 低空追踪页不应出现车联网专属 target。
+    assert "veh:fleet" not in ids
+    assert "net:pc5" not in ids
+    assert "sensor:ISAC-01.objects" not in ids
     frames = snap["frames"]
     assert frames["uav:UAV-01.state"]["values"]["phase"]
     assert frames["state:snapshots"]["values"]["total"] == 4
