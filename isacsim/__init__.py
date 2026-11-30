@@ -1,6 +1,6 @@
-"""ISAC-SIM：车联网跨层攻击模拟环境。"""
+"""5GA通感一体跨层攻击模拟演示平台（代码包名保持 isacsim）。"""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 SCHEMA_VERSION = "isacsim.record/2"
 GENERATOR_VERSION = f"isacsim-{__version__}"
 

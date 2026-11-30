@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "isacsim"
 version = "0.4.0"
-description = "车联网跨层攻击模拟环境（SUMO + 自研感知/通信/控制层 + Web 控制台）"
+description = "5GA通感一体跨层攻击模拟演示平台（车联网 + 低空无人机双场景）"
 requires-python = ">=3.11"
 dependencies = [
     "eclipse-sumo>=1.20,<1.29",
