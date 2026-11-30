@@ -37,7 +37,9 @@ def test_trace_page_and_capabilities(client):
     cap = client.get("/api/trace/capabilities").json()
     assert cap["schema"] == "isacsim.trace/1"
     assert "step_checkpoint" in cap["modes"]
-    assert set(cap["profiles"]) == {f"A{i}" for i in range(1, 11)} | {"default"}
+    assert set(cap["profiles"]) == ({f"A{i}" for i in range(1, 11)}
+                                    | {f"U{i}" for i in range(1, 7)}
+                                    | {"default"})
 
 
 def test_trace_page_has_lifecycle_and_a1_to_a10_injection(client):
@@ -45,6 +47,8 @@ def test_trace_page_has_lifecycle_and_a1_to_a10_injection(client):
     for element_id in ("btnStart", "btnStop", "btnInject", "attackType", "cardTabs"):
         assert f'id="{element_id}"' in html
     for atype in (f"A{i}" for i in range(1, 11)):
+        assert f'value="{atype}"' in html
+    for atype in (f"U{i}" for i in range(1, 7)):
         assert f'value="{atype}"' in html
     assert "btnInjectA1" not in html
     assert "btnInjectA5" not in html

@@ -32,6 +32,12 @@
     <button id="btnStop" class="danger">停止</button>
     <button id="btnStep" class="primary">下一步</button>
     <button id="btnTick">tick 步</button>
+    <label class="inject-field">场景
+      <select id="traceScene" aria-label="仿真场景">
+        <option value="arterial" selected>城市干道</option>
+        <option value="lowalt">低空物流</option>
+      </select>
+    </label>
     <a class="backlink" href="/">主控制台</a>
   </div>
 </header>
@@ -50,6 +56,12 @@
       <option value="A8">A8 · NEF/订阅篡改</option>
       <option value="A9">A9 · 平台越权/云控注入</option>
       <option value="A10">A10 · 跨层隐蔽组合</option>
+      <option value="U1">U1 · GNSS 欺骗</option>
+      <option value="U2">U2 · C2 越权指令</option>
+      <option value="U3">U3 · 遥测/RID 篡改</option>
+      <option value="U4">U4 · 身份仿冒</option>
+      <option value="U5">U5 · GNSS+C2 复合</option>
+      <option value="U6">U6 · 遥测+RID+C2 复合</option>
     </select>
     <label class="inject-field">强度
       <input id="attackAmplitude" type="range" min="0.1" max="1" step="0.1" value="0.8"/>

@@ -38,6 +38,61 @@ UAV_FIELDS = [
     {"name": "affected", "type": "bool", "role": "flag"},
 ]
 
+UAV_STATE_FIELDS = [
+    {"name": "id", "type": "string", "role": "identity"},
+    {"name": "phase", "type": "enum", "width": 13},
+    {"name": "x", "type": "float", "unit": "m", "precision": 1},
+    {"name": "y", "type": "float", "unit": "m", "precision": 1},
+    {"name": "z", "type": "float", "unit": "m", "precision": 1},
+    {"name": "speed", "type": "float", "unit": "m/s", "precision": 2},
+    {"name": "battery_pct", "type": "float", "unit": "%", "precision": 1},
+    {"name": "link", "type": "enum", "width": 8},
+    {"name": "rid", "type": "enum", "width": 7},
+    {"name": "mission_id", "type": "string"},
+    {"name": "waypoint_idx", "type": "int"},
+    {"name": "deviation_m", "type": "float", "unit": "m", "precision": 1},
+    {"name": "plan_id", "type": "string"},
+    {"name": "plan_revision", "type": "int"},
+    {"name": "order_status", "type": "enum", "width": 10},
+    {"name": "flags", "type": "string"},
+]
+
+UAV_C2_FIELDS = [
+    {"name": "t", "type": "float", "unit": "s", "precision": 2},
+    {"name": "cmd", "type": "string"},
+    {"name": "seq", "type": "int"},
+    {"name": "direction", "type": "enum", "width": 3},
+    {"name": "status", "type": "enum", "width": 8},
+    {"name": "issued_by", "type": "string"},
+    {"name": "plan_id", "type": "string"},
+    {"name": "reason", "type": "string"},
+]
+
+TRACK_FIELDS = [
+    {"name": "track_id", "type": "string", "role": "identity"},
+    {"name": "entity", "type": "string", "role": "origin"},
+    {"name": "state", "type": "enum", "width": 12},
+    {"name": "identity", "type": "enum", "width": 12},
+    {"name": "x", "type": "float", "unit": "m", "precision": 1},
+    {"name": "y", "type": "float", "unit": "m", "precision": 1},
+    {"name": "z", "type": "float", "unit": "m", "precision": 1},
+    {"name": "quality", "type": "float", "precision": 2},
+    {"name": "hits", "type": "int"},
+    {"name": "last_t", "type": "float", "unit": "s", "precision": 2},
+]
+
+STATE_FIELDS = [
+    {"name": "entity", "type": "string", "role": "identity"},
+    {"name": "t", "type": "float", "unit": "s", "precision": 2},
+    {"name": "seq", "type": "int"},
+    {"name": "phase", "type": "enum", "width": 12},
+    {"name": "cell_id", "type": "string"},
+    {"name": "rsrp_dbm", "type": "float", "unit": "dBm", "precision": 1},
+    {"name": "sinr_db", "type": "float", "unit": "dB", "precision": 1},
+    {"name": "deviation_m", "type": "float", "unit": "m", "precision": 1},
+    {"name": "source_count", "type": "int"},
+]
+
 FLEET_FIELDS = [
     {"name": "id", "type": "string", "role": "identity"},
     {"name": "cls", "type": "enum", "width": 9},
@@ -63,6 +118,12 @@ CPM_FIELDS = [
     {"name": "t", "type": "float", "unit": "s", "precision": 2},
 ]
 
+LOWALT_STREAMS = {
+    "sensing.gnss", "uav.telemetry", "uav.rid", "uav.c2", "uav.mission",
+    "utm.command", "utm.alert", "utm.flightplan", "utm.deconflict",
+    "utm.geofence", "logi.order", "logi.delivery", "chain.event",
+}
+
 # 核心网/平台事件到 watch target 的默认映射；后续 TraceProfile 可覆盖。
 DOMAIN_EVENT_TARGETS = {
     "core.nas": "core:amf",
@@ -76,7 +137,7 @@ DOMAIN_EVENT_TARGETS = {
     "app.subscription": "platform:summary",
     "app.control": "platform:summary",
     "app.audit": "platform:summary",
-    "defense.action": "defense:actions",
+    "defense.action": "def:actions",
 }
 
 DOMAIN_EVENT_STREAMS = ("core.", "app.")
@@ -200,6 +261,19 @@ class TraceService:
         self._agg: dict[tuple, dict[str, Any]] = {}
         self._agg_start_t = -1.0
         self._radar_last_tick: dict[tuple[str, str], int] = {}
+        # 低空专用：逐 UAV C2、ISAC 航迹、状态快照与帧节流。
+        self._uav_cmds: dict[str, list[dict[str, Any]]] = {}
+        self._state_snaps: dict[str, dict[str, Any]] = {}
+        self._last_uav_state_t: dict[str, float] = {}
+        self._last_uav_frame_t: dict[str, float] = {}
+        self._last_uav_c2_t: dict[str, float] = {}
+        self._last_isac_t: dict[str, float] = {}
+        self._last_utm_t = -1.0
+        self._last_logi_t = -1.0
+        self._last_state_table_t = -1.0
+        self._last_chain_t = -1.0
+        self._last_def_t = -1.0
+        self._lowalt_events: deque[dict[str, Any]] = deque(maxlen=200)
 
         self.providers: list[Any] = []
         self._build_global_targets()
@@ -243,6 +317,43 @@ class TraceService:
                      description="参考检测器的最近告警", order=50)
         self._target("defense:actions", "event", "Defense", "Defense · actions",
                      description="防御动作（限流/释放/回切/吊销/隔离）", order=55)
+        self._target("def:actions", "event", "Defense", "Defense · actions",
+                     description="防御动作（低空分层）", order=56)
+        self._build_lowalt_targets()
+
+    def _build_lowalt_targets(self) -> None:
+        if self.sim.scene.profile not in ("lowalt", "mixed"):
+            return
+        uavs = getattr(self.sim.scene, "uavs", None)
+        missions = getattr(uavs, "missions", []) or []
+        uav_ids = sorted({str(m.uav) for m in missions})
+        for i, uid in enumerate(uav_ids):
+            self._target(f"uav:{uid}.state", "struct", "UAV", f"{uid} · state",
+                         description="位置/阶段/电量/C2 链路/任务/计划",
+                         fields=UAV_STATE_FIELDS, order=30 + i * 3)
+            self._target(f"uav:{uid}.c2", "table", "UAV", f"{uid} · C2",
+                         description="最近上行指令与校验结果",
+                         fields=UAV_C2_FIELDS, key_field="seq",
+                         order=31 + i * 3)
+        for i, sensor in enumerate(self.sim.scene.sensors):
+            if sensor.kind != "isac":
+                continue
+            self._target(f"isac:{sensor.id}.tracks", "table", "UAV",
+                         f"{sensor.id} · ISAC tracks",
+                         description="3D 航迹/关联状态/质量",
+                         fields=TRACK_FIELDS, key_field="track_id",
+                         order=32 + i * 3)
+        self._target("utm:plan", "struct", "UAV", "UTM · plans",
+                     description="飞行计划/授权/4D 调配修订", order=46)
+        self._target("logi:order", "struct", "UAV", "Logistics · orders",
+                     description="订单/投放/状态", order=47)
+        self._target("state:snapshots", "table", "UAV", "State · snapshots",
+                     description="device/network/task 三层状态",
+                     fields=STATE_FIELDS, key_field="entity", order=48)
+        self._target("chain:events", "event", "UAV", "Chain · events",
+                     description="链/根因/阶段/证据", order=49)
+        self._target("def:actions", "event", "UAV", "Defense · low-alt actions",
+                     description="低空分层防御动作", order=50)
 
     def _build_providers(self) -> None:
         """注册与攻击无关的全局域 provider（当前为 Core/Platform）。"""
@@ -282,7 +393,12 @@ class TraceService:
                      description=getattr(inst, "label", ""), order=60)
         victim = self._victim_of(inst)
         if victim:
-            self._ensure_state_target(victim)
+            if str(getattr(inst, "atype", "")).startswith("U"):
+                self._target(f"uav:{victim}.state", "struct", "UAV",
+                             f"{victim} · state",
+                             description="低空 UAV 状态/任务/计划", order=70)
+            else:
+                self._ensure_state_target(victim)
 
     def _ensure_state_target(self, vid: str) -> None:
         """为一个受影响的车辆登记 state 卡片；同一辆车重复调用是幂等的。"""
@@ -392,11 +508,16 @@ class TraceService:
                     t=t,
                 )
             elif rec.stream in ("auth.cert", "auth.fingerprint") and (p.get("cloned") or p.get("event") == "clone"):
+                uid = str(rec.entity.split(":", 1)[-1])
                 self._event(
                     "record.clone", f"{rec.stream} cloned @ {rec.entity}",
                     data={"stream": rec.stream, "entity": rec.entity,
-                          "cloned": True},
-                    attack_id=self._attack_for_vehicle(rec.entity.split(":", 1)[-1]),
+                          "cloned": True, "uav_id": uid},
+                    target_id=(f"uav:{uid}.state"
+                               if p.get("node_id") or rec.entity.startswith("uav:")
+                               else None),
+                    attack_id=(self._attack_for_entity(rec.entity)
+                               or self._attack_for_vehicle(uid)),
                     t=t,
                 )
             elif rec.stream in ("sensing.radar.echo", "sensing.radar.track"):
@@ -437,8 +558,208 @@ class TraceService:
                         attack_id=self._attack_for_marker(sender),
                         severity="effect", t=t,
                     )
+            elif rec.stream == "state.snapshot":
+                self._state_snaps[str(rec.entity)] = dict(rec.payload or {}, _t=self._t)
+            elif rec.stream in LOWALT_STREAMS:
+                self._on_lowalt_record(rec)
             elif rec.stream == "defense.action" or rec.stream.startswith(DOMAIN_EVENT_STREAMS):
                 self._on_domain_record(rec)
+
+    def _on_lowalt_record(self, rec) -> None:
+        """把低空 UAV/UTM/链/物流记录投影成 TraceEvent。
+
+        高频流只投影“异常/指令/状态变化”：10 Hz GNSS 仅在 spoofed 时按 0.5 s
+        节流，心跳 C2 不入事件环，避免挤掉攻击阶段证据。
+        """
+        p = rec.payload or {}
+        stream = rec.stream
+        uid = str(p.get("uav_id") or p.get("node_id")
+                  or rec.entity.split(":", 1)[-1])
+        target = f"uav:{uid}.state" if uid else None
+        attack = self._attack_for_entity(f"uav:{uid}")
+        t = self._t
+
+        if stream == "uav.c2":
+            if p.get("direction") != "ul":
+                return
+            self._record_uav_c2(uid, p, t)
+            status = str(p.get("status") or "pass")
+            issued_by = str(p.get("issued_by") or "")
+            if status == "pass" and not issued_by.startswith("atk:"):
+                return
+            kind = "uav.c2.inject" if status == "pass" else "uav.c2.reject"
+            self._event(
+                kind,
+                f"{uid} {p.get('cmd')} seq={p.get('seq')} status={status}"
+                f" by={issued_by}",
+                data=self._lowalt_data(p), target_id=target,
+                attack_id=attack, severity="attack", t=t,
+            )
+            return
+
+        if stream == "sensing.gnss":
+            if not (p.get("spoofed") or p.get("tampered")):
+                return
+            if t - self._last_uav_state_t.get(f"gnss:{uid}", -1e9) < 0.5:
+                return
+            self._last_uav_state_t[f"gnss:{uid}"] = t
+            self._event(
+                "uav.gnss.spoof", f"{uid} GNSS 偏移",
+                data=self._lowalt_data(p), target_id=target,
+                attack_id=attack, severity="attack", t=t,
+            )
+            return
+
+        if stream == "uav.telemetry":
+            if not p.get("tampered"):
+                return
+            if t - self._last_uav_state_t.get(f"tel:{uid}", -1e9) < 0.5:
+                return
+            self._last_uav_state_t[f"tel:{uid}"] = t
+            self._event(
+                "uav.telemetry.tampered", f"{uid} 遥测位置被篡改",
+                data=self._lowalt_data(p), target_id=target,
+                attack_id=attack, severity="attack", t=t,
+            )
+            return
+
+        if stream == "uav.rid":
+            sig = str(p.get("sig_status") or "")
+            op = str(p.get("operator_id") or "")
+            if sig in ("", "valid") and op != "OP-CLONE":
+                return
+            kind = "uav.rid.spoof" if op == "OP-CLONE" else "uav.rid.invalid"
+            if t - self._last_uav_state_t.get(f"rid:{uid}", -1e9) < 1.0:
+                return
+            self._last_uav_state_t[f"rid:{uid}"] = t
+            self._event(
+                kind, f"{uid} RID {kind.split('.')[-1]} · op={op or '-'}",
+                data=self._lowalt_data(p), target_id=target,
+                attack_id=attack, severity="attack", t=t,
+            )
+            return
+
+        if stream == "uav.mission":
+            dev = float(p.get("deviation_m") or 0.0)
+            if dev < 40.0:
+                return
+            if t - self._last_uav_state_t.get(f"dev:{uid}", -1e9) < 1.0:
+                return
+            self._last_uav_state_t[f"dev:{uid}"] = t
+            self._event(
+                "uav.mission.deviation", f"{uid} 任务偏差 {dev:.1f} m",
+                data=self._lowalt_data(p), target_id=target,
+                attack_id=attack, severity="effect", t=t,
+            )
+            return
+
+        if stream == "utm.command":
+            action = str(p.get("action") or "")
+            if action == "reject":
+                kind = "utm.command.reject"
+            elif action in ("deconflict", "renew", "release", "speed"):
+                kind = "utm.command.deconflict"
+            else:
+                kind = "utm.command"
+            self._event(
+                kind, f"UTM {action or p.get('cmd')} @ {uid}",
+                data=self._lowalt_data(p), target_id=target,
+                attack_id=attack, t=t,
+            )
+            return
+
+        if stream == "utm.alert":
+            self._event(
+                "utm.alert", f"{p.get('kind')} @ {uid}",
+                data=self._lowalt_data(p), target_id=target,
+                attack_id=attack, severity="effect", t=t,
+            )
+            return
+
+        if stream == "utm.flightplan":
+            if not p.get("revision") and p.get("status") not in ("rejected", "revoked"):
+                return
+            self._event(
+                "utm.flightplan.revised",
+                f"plan {p.get('plan_id')} rev={p.get('revision')} "
+                f"{p.get('status')}",
+                data=self._lowalt_data(p), target_id="utm:plan",
+                t=t,
+            )
+            return
+
+        if stream == "utm.deconflict":
+            self._event(
+                "utm.deconflict",
+                f"{p.get('action')} {p.get('maneuver') or ''} @ {uid}"
+                f" peer={p.get('peer') or '-'}",
+                data=self._lowalt_data(p), target_id="utm:plan",
+                severity="effect", t=t,
+            )
+            return
+
+        if stream == "utm.geofence":
+            self._event(
+                "utm.geofence", f"{p.get('event')} {p.get('geofence_id')} @ {uid}",
+                data=self._lowalt_data(p), target_id=target,
+                attack_id=attack, severity="effect", t=t,
+            )
+            return
+
+        if stream == "logi.order":
+            self._event(
+                "logi.order", f"{p.get('order_id')} {p.get('status')} @ {uid}",
+                data=self._lowalt_data(p), target_id="logi:order", t=t,
+            )
+            return
+
+        if stream == "logi.delivery":
+            self._event(
+                "logi.delivery", f"{p.get('order_id')} delivered @ {uid}",
+                data=self._lowalt_data(p), target_id="logi:order", t=t,
+            )
+            return
+
+        if stream == "chain.event":
+            self._event(
+                "chain.event",
+                f"{p.get('template')} {p.get('status')} "
+                f"{p.get('chain_id')} root={p.get('root_cause')}",
+                data=self._lowalt_data(p), target_id="chain:events",
+                severity="effect", t=t,
+            )
+            return
+
+    def _record_uav_c2(self, uid: str, p: dict[str, Any], t: float) -> None:
+        if not uid:
+            return
+        rows = self._uav_cmds.setdefault(uid, [])
+        row = {
+            "t": round(t, 2), "cmd": p.get("cmd"), "seq": p.get("seq"),
+            "direction": p.get("direction"), "status": p.get("status"),
+            "issued_by": p.get("issued_by"), "plan_id": p.get("plan_id"),
+            "reason": p.get("params", {}).get("reason") if isinstance(
+                p.get("params"), dict) else None,
+        }
+        for i, old in enumerate(rows):
+            if old.get("seq") == row["seq"]:
+                rows[i] = row
+                return
+        rows.append(row)
+        del rows[:-20]
+
+    @staticmethod
+    def _lowalt_data(p: dict[str, Any]) -> dict[str, Any]:
+        keys = (
+            "uav_id", "entity", "kind", "rule", "action", "reason", "status",
+            "cmd", "seq", "plan_id", "peer", "mission_id", "phase",
+            "deviation_m", "spoofed", "tampered", "sig_status", "operator_id",
+            "gap_m", "track_id", "chain_id", "template", "root_cause",
+            "t0", "t1", "stages", "nodes", "revision", "maneuver",
+            "t_loss_s", "separation_before_m", "separation_after_m",
+            "altitude_m", "speed_mps", "valid_until",
+        )
+        return {k: p[k] for k in keys if k in p}
 
     def _on_domain_record(self, rec) -> None:
         """把 core.*/app.*/defense.* 投影成 TraceEvent，并按 100 ms 聚合。
@@ -656,6 +977,8 @@ class TraceService:
                 return inst.id
             if entity.startswith("veh:") and self._is_attack_vehicle(inst, entity[4:]):
                 return inst.id
+            if entity.startswith("uav:") and entity[4:] == getattr(inst, "victim", None):
+                return inst.id
         return None
 
     # ------------------------------------------------------------------
@@ -705,6 +1028,7 @@ class TraceService:
             self._update_sensors()
             self._update_vehicles(ctx)
             self._update_uavs(ctx)
+            self._update_lowalt_targets(ctx)
             self._update_pc5(ctx)
             self._update_v2x()
             self._update_detector()
@@ -728,7 +1052,9 @@ class TraceService:
         # 按车累计”的遥测。不能在这里清空，否则第二起攻击开始后，第一辆受害车的
         # state 卡片会突然变成 ttc=null / speed_drop=0，看起来像“状态丢了”。
         self._radar_last_tick.clear()
-        self._live_scan_seq = self.seq
+        # 攻击 start() 内同步发出的记录（如 U4 克隆证书）发生在
+        # trace 激活 profile 之前；回扫最近事件，避免丢掉 S1/S2 证据。
+        self._live_scan_seq = max(0, self.seq - 200)
         pc5 = self.frames.get("net:pc5")
         if pc5:
             vals = pc5.get("values") or {}
@@ -863,6 +1189,146 @@ class TraceService:
                                   "affected": sum(1 for r in rows if r["affected"])},
                     summary=f"{len(rows)} UAVs · {sum(1 for r in rows if r['affected'])} affected",
                     delta=delta)
+
+    def _update_lowalt_targets(self, ctx) -> None:
+        if self.sim.scene.profile not in ("lowalt", "mixed"):
+            return
+        uavs = ctx.uavs or {}
+        if not uavs:
+            return
+        uav_layer = getattr(self.sim, "uav", None)
+        nav = getattr(self.sim, "uav_nav", None)
+        utm = getattr(self.sim, "utm", None)
+        logi = getattr(self.sim, "logistics", None)
+
+        for uid, u in sorted(uavs.items()):
+            if self._t - self._last_uav_frame_t.get(uid, -1e9) < 0.1:
+                continue
+            self._last_uav_frame_t[uid] = self._t
+            tel = (uav_layer.last_telemetry.get(uid, {})
+                   if uav_layer is not None else {})
+            mission = (uav_layer.last_mission.get(uid, {})
+                       if uav_layer is not None else {})
+            rt = ctx.airspace.runtime(uid) if ctx.airspace is not None else None
+            plans = utm.plans_for(uid) if utm is not None else []
+            plan = plans[0] if plans else {}
+            order = None
+            if logi is not None:
+                order = next((o for o in logi.orders.values()
+                              if o.get("uav_id") == uid), None)
+            active = nav.active.get(uid) if nav is not None else None
+            values = {
+                "id": uid,
+                "phase": u.phase,
+                "x": round(float(u.x), 2), "y": round(float(u.y), 2),
+                "z": round(float(u.z), 2),
+                "speed": round(float(u.speed_mps), 2),
+                "battery_pct": round(float(u.battery_pct), 1),
+                "link": u.link_state, "rid": u.rid_state,
+                "mission_id": u.mission_id,
+                "waypoint_idx": int(rt.target_idx) if rt is not None else None,
+                "deviation_m": (round(float(mission.get("deviation_m")), 2)
+                                if mission.get("deviation_m") is not None else None),
+                "plan_id": plan.get("plan_id"),
+                "plan_revision": plan.get("revision"),
+                "order_status": (order or {}).get("status"),
+                "flags": ",".join(self.sim.flags.get(uid, [])),
+                "active_c2": ({"cmd": active.cmd, "seq": active.seq,
+                               "issued_by": active.issued_by}
+                              if active is not None else None),
+            }
+            tid = f"uav:{uid}.state"
+            prev = self._prev_struct.get(tid)
+            delta = _diff_struct(prev, values)
+            self._prev_struct[tid] = values
+            self._frame(tid, values,
+                        summary=(f"{values['phase']} · {values['z']:.0f} m · "
+                                 f"{values['speed']:.1f} m/s"),
+                        delta=delta)
+            self._frame(f"uav:{uid}.c2",
+                        {"rows": list(self._uav_cmds.get(uid, []))},
+                        summary=f"{len(self._uav_cmds.get(uid, []))} 条上行指令")
+
+        lsa = getattr(self.sim, "lowalt_sensing", None)
+        if lsa is not None:
+            for i, sensor in enumerate(self.sim.scene.sensors):
+                if sensor.kind != "isac":
+                    continue
+                if self._t - self._last_isac_t.get(sensor.id, -1e9) < 1.0:
+                    continue
+                self._last_isac_t[sensor.id] = self._t
+                rows = []
+                for (sid, entity), tr in lsa.tracks.tracks.items():
+                    if sid != sensor.id:
+                        continue
+                    rows.append({
+                        "track_id": tr.track_id, "entity": entity,
+                        "state": tr.state, "identity": tr.identity_state,
+                        "x": round(tr.x, 1), "y": round(tr.y, 1),
+                        "z": round(tr.z, 1), "quality": round(tr.quality, 2),
+                        "hits": tr.hits, "last_t": round(tr.last_t, 2),
+                    })
+                rows.sort(key=lambda r: str(r["track_id"]))
+                tid = f"isac:{sensor.id}.tracks"
+                prev = self._prev_rows.get(tid, [])
+                delta = _diff_rows(prev, rows, "track_id")
+                self._prev_rows[tid] = rows
+                self._frame(tid, {"rows": rows[:40], "total": len(rows)},
+                            summary=f"{len(rows)} tracks", delta=delta)
+
+        if utm is not None and self._t - self._last_utm_t >= 0.5:
+            self._last_utm_t = self._t
+            plans = list(utm.plans.values())
+            active = [p for p in plans if p.get("revision")]
+            self._frame("utm:plan", {
+                "count": len(plans), "revised": len(active),
+                "plans": plans[-8:],
+            }, summary=f"{len(plans)} plans · {len(active)} revised")
+        if logi is not None and self._t - self._last_logi_t >= 0.5:
+            self._last_logi_t = self._t
+            orders = list(logi.orders.values())
+            self._frame("logi:order", {
+                "count": len(orders), "orders": orders[-8:],
+            }, summary=f"{len(orders)} orders")
+        if self._t - self._last_state_table_t >= 0.5:
+            self._last_state_table_t = self._t
+            rows = []
+            for entity, snap in sorted(self._state_snaps.items()):
+                device = snap.get("device") or {}
+                network = snap.get("network") or {}
+                task = snap.get("task") or {}
+                rows.append({
+                    "entity": entity,
+                    "t": round(float(snap.get("_t", self._t)), 2),
+                    "seq": snap.get("seq"),
+                    "phase": device.get("phase"),
+                    "cell_id": network.get("cell_id"),
+                    "rsrp_dbm": network.get("rsrp_dbm"),
+                    "sinr_db": network.get("sinr_db"),
+                    "deviation_m": task.get("deviation_m"),
+                    "source_count": (snap.get("quality") or {}).get("source_count"),
+                })
+            self._frame("state:snapshots", {"rows": rows[-80:], "total": len(rows)},
+                        summary=f"{len(rows)} entities")
+
+        chain = getattr(self.sim, "chain_layer", None)
+        if chain is not None and self._t - self._last_chain_t >= 0.5:
+            self._last_chain_t = self._t
+            chains = chain.snapshot().get("chains", [])
+            self._frame("chain:events", {
+                "alerts": [{"t": self._t, "rule": c.get("template"),
+                            "entity": c.get("chain_id")} for c in chains[-8:]],
+                "count": len(chains),
+            }, summary=f"{len(chains)} open chains")
+        if self._t - self._last_def_t >= 0.5:
+            self._last_def_t = self._t
+            actions = [e for e in self.events if e["kind"] == "defense.action"][-8:]
+            self._frame("def:actions", {
+                "alerts": [{"t": e["t"],
+                            "rule": (e.get("data") or {}).get("action"),
+                            "entity": (e.get("data") or {}).get("target")}
+                           for e in actions],
+            }, summary=f"{len(actions)} actions")
 
     def _update_vehicles(self, ctx) -> None:
         vehicles = ctx.vehicles or {}
@@ -1063,6 +1529,10 @@ class TraceService:
             self._live_scan_seq = seq
             if (seq <= self._evidence_floor
                     and float(ev.get("t", 0.0)) < self._profile_start_t - 1e-9):
+                continue
+            event_attack = ev.get("attack_id")
+            if (event_attack and self._profile_attack_id
+                    and event_attack != self._profile_attack_id):
                 continue
             for stage in profile.stages:
                 if stage.id in self._evidence:
@@ -1271,9 +1741,12 @@ class TraceService:
                     "kind": ev.get("kind"),
                     "summary": ev.get("summary"),
                     "target_id": ev.get("target_id"),
+                    "attack_id": ev.get("attack_id"),
+                    "severity": ev.get("severity"),
                     "t": round(float(ev.get("t", now)), 3),
-                    "data": {k: data[k] for k in ("sensor_id", "entity")
-                             if k in data},
+                    # 完整 stage 证据：保留该事件的关键字段（不含大数组）。
+                    "data": {k: v for k, v in data.items()
+                             if k not in ("nodes", "stages")},
                 }
             items.append({
                 "id": st.id, "title": st.title, "status": status,

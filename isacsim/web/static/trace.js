@@ -34,6 +34,12 @@
     A8: "NEF/订阅篡改",
     A9: "平台越权/云控注入",
     A10: "跨层隐蔽组合",
+    U1: "GNSS 欺骗",
+    U2: "C2 越权指令",
+    U3: "遥测/RID 篡改",
+    U4: "身份仿冒",
+    U5: "GNSS+C2 复合",
+    U6: "遥测+RID+C2 复合",
   };
 
   const TABS = [
@@ -43,6 +49,7 @@
     { id: "v2x", label: "V2X", groups: ["V2X"] },
     { id: "core", label: "核心网", groups: ["Core"] },
     { id: "platform", label: "平台", groups: ["Platform"] },
+    { id: "uav", label: "低空", groups: ["UAV"] },
     { id: "attacks", label: "攻击", groups: ["Attacks"] },
   ];
   const TAB_BY_GROUP = Object.fromEntries(
@@ -228,6 +235,8 @@
     if (!tid) return null;
     if (targetExists(tid)) return tid;
     if (tid.startsWith("veh:") && targetExists(`${tid}.state`)) return `${tid}.state`;
+    if (tid.startsWith("uav:") && targetExists(`${tid}.state`)) return `${tid}.state`;
+    if (tid.startsWith("isac:") && targetExists(`${tid}.tracks`)) return `${tid}.tracks`;
     if (tid.startsWith("sensor:")) {
       const base = tid.split(".")[0];
       if (targetExists(`${base}.objects`)) return `${base}.objects`;
@@ -244,7 +253,7 @@
       const t = resolveTargetId(`sensor:${d.sensor_id}.objects`);
       if (t) return t;
     }
-    if (d.entity && String(d.entity).startsWith("veh:")) {
+    if (d.entity && (String(d.entity).startsWith("veh:") || String(d.entity).startsWith("uav:"))) {
       const t = resolveTargetId(`${d.entity}.state`);
       if (t) return t;
     }
@@ -830,7 +839,8 @@
     const duration = Math.max(5, Math.min(600,
       Number((state.snap && state.snap.duration_s) || 60)));
     const res = await post("/api/session/start", {
-      seed: 11, duration, speed: 1, scene: "arterial",
+      seed: 11, duration, speed: 1,
+      scene: ($("traceScene") && $("traceScene").value) || "arterial",
     });
     if (res) {
       toast(`仿真已启动（${duration}s）；点“冻结”后注入攻击`);

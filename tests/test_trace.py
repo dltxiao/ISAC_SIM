@@ -247,7 +247,8 @@ PROFILE_CASES = [
 
 
 def test_profiles_cover_a1_to_a10():
-    expected = [f"A{i}" for i in range(1, 11)]
+    expected = ([f"A{i}" for i in range(1, 11)]
+                + [f"U{i}" for i in range(1, 7)])
     assert list(PROFILES) == expected
     for atype in expected:
         profile = profile_for(atype)

@@ -411,6 +411,168 @@ PROFILES = {
     "A10": A10_PROFILE,
 }
 
+# ---------------------------------------------------------------------------
+# 低空 U1–U6
+# ---------------------------------------------------------------------------
+def _alert_rule(event: dict, *rules: str) -> bool:
+    if event.get("kind") != "alert":
+        return False
+    return str(_data(event).get("rule")) in rules
+
+
+def _utm_alert(event: dict, kind: str) -> bool:
+    return event.get("kind") == "utm.alert" and _data(event).get("kind") == kind
+
+
+def _defense(event: dict, *actions: str) -> bool:
+    if event.get("kind") != "defense.action":
+        return False
+    return str(_data(event).get("action")) in actions
+
+
+def _u2_defense(event: dict) -> bool:
+    return _defense(event, "hold", "rtl", "switch_nav", "quarantine_identity")
+
+
+def _u1_alert(event: dict) -> bool:
+    return _alert_rule(event, "uav_gnss_mismatch", "utm_nav_mismatch",
+                       "uav_telemetry_isac_mismatch")
+
+
+U1_PROFILE = TraceProfile(
+    id="u1",
+    attack_types=("U1",),
+    stages=(
+        StageSpec("S0", "GNSS 欺骗开始", ("attack.start",),
+                  pause_at="after_scheduler"),
+        StageSpec("S1", "GNSS 位置偏移", ("uav.gnss.spoof",)),
+        StageSpec("S2", "遥测/ISAC 位置分裂", ("utm.alert",),
+                  predicate=lambda e: _utm_alert(e, "nav_mismatch"),
+                  wait_for=("S1",), wait_ref="S1", wait_s=0.5),
+        StageSpec("S3", "检测器导航告警", ("alert",),
+                  predicate=_u1_alert,
+                  wait_for=("S2",), wait_ref="S2", wait_s=1.0),
+        StageSpec("S4", "导航隔离/切源", ("defense.action",),
+                  predicate=lambda e: _defense(e, "switch_nav", "hold", "rtl"),
+                  wait_for=("S3",), wait_ref="S2", wait_s=0.5),
+        StageSpec("END", "攻击结束", ("attack.end",)),
+    ),
+)
+
+
+U2_PROFILE = TraceProfile(
+    id="u2",
+    attack_types=("U2",),
+    stages=(
+        StageSpec("S0", "越权 C2 开始", ("attack.start",),
+                  pause_at="after_scheduler"),
+        StageSpec("S1", "设备侧接受越权指令", ("uav.c2.inject",)),
+        StageSpec("S2", "UTM 计划/围栏拒绝", ("utm.command.reject",),
+                  wait_for=("S1",), wait_ref="S1", wait_s=0.2),
+        StageSpec("S3", "检测器 C2 告警", ("alert",),
+                  predicate=lambda e: _alert_rule(e, "c2_out_of_plan"),
+                  wait_for=("S2",), wait_ref="S2", wait_s=0.5),
+        StageSpec("S4", "防御 hold/RTL", ("defense.action",),
+                  predicate=_u2_defense,
+                  wait_for=("S3",), wait_ref="S2", wait_s=0.5),
+        StageSpec("END", "攻击结束", ("attack.end",)),
+    ),
+)
+
+
+U3_PROFILE = TraceProfile(
+    id="u3",
+    attack_types=("U3",),
+    stages=(
+        StageSpec("S0", "遥测/RID 篡改开始", ("attack.start",),
+                  pause_at="after_scheduler"),
+        StageSpec("S1", "遥测位置被篡改", ("uav.telemetry.tampered",)),
+        StageSpec("S2", "RID 失效/身份异常", ("uav.rid.invalid", "uav.rid.spoof"),
+                  wait_for=("S1",), wait_ref="S1", wait_s=0.2),
+        StageSpec("S3", "UTM 导航不一致", ("utm.alert",),
+                  predicate=lambda e: _utm_alert(e, "nav_mismatch"),
+                  wait_for=("S2",), wait_ref="S1", wait_s=0.5),
+        StageSpec("S4", "检测器遥测/RID 告警", ("alert",),
+                  predicate=lambda e: _alert_rule(
+                      e, "uav_telemetry_isac_mismatch", "rid_identity_anomaly",
+                      "utm_nav_mismatch"),
+                  wait_for=("S3",), wait_ref="S2", wait_s=1.0),
+        StageSpec("END", "攻击结束", ("attack.end",)),
+    ),
+)
+
+
+U4_PROFILE = TraceProfile(
+    id="u4",
+    attack_types=("U4",),
+    stages=(
+        StageSpec("S0", "身份仿冒开始", ("attack.start",),
+                  pause_at="after_scheduler"),
+        StageSpec("S1", "克隆证书", ("record.clone",),
+                  predicate=lambda e: _data(e).get("stream") == "auth.cert"),
+        StageSpec("S2", "复制信道指纹", ("record.clone",),
+                  predicate=lambda e: _data(e).get("stream") == "auth.fingerprint",
+                  wait_for=("S1",), wait_ref="S1", wait_s=0.2),
+        StageSpec("S3", "RID 身份仿冒", ("uav.rid.spoof",),
+                  wait_for=("S2",), wait_ref="S1", wait_s=0.5),
+        StageSpec("S4", "检测器身份告警", ("alert",),
+                  predicate=lambda e: _alert_rule(
+                      e, "cert_clone", "rid_identity_anomaly"),
+                  wait_for=("S3",), wait_ref="S2", wait_s=1.0),
+        StageSpec("END", "攻击结束", ("attack.end",)),
+    ),
+)
+
+
+U5_PROFILE = TraceProfile(
+    id="u5",
+    attack_types=("U5",),
+    stages=(
+        StageSpec("S0", "复合攻击开始", ("attack.start",),
+                  pause_at="after_scheduler"),
+        StageSpec("S1", "GNSS 位置偏移", ("uav.gnss.spoof",)),
+        StageSpec("S2", "越权 C2 指令", ("uav.c2.inject",),
+                  wait_for=("S1",), wait_ref="S1", wait_s=0.2),
+        StageSpec("S3", "UTM 拒绝越权指令", ("utm.command.reject",),
+                  wait_for=("S2",), wait_ref="S2", wait_s=0.2),
+        StageSpec("S4", "导航/C2 检测告警", ("alert",),
+                  predicate=lambda e: _alert_rule(
+                      e, "uav_gnss_mismatch", "c2_out_of_plan",
+                      "utm_nav_mismatch", "uav_telemetry_isac_mismatch"),
+                  wait_for=("S3",), wait_ref="S2", wait_s=0.5),
+        StageSpec("S5", "防御 hold/隔离", ("defense.action",),
+                  predicate=_u2_defense,
+                  wait_for=("S4",), wait_ref="S3", wait_s=0.5),
+        StageSpec("END", "攻击结束", ("attack.end",)),
+    ),
+)
+
+
+U6_PROFILE = TraceProfile(
+    id="u6",
+    attack_types=("U6",),
+    stages=(
+        StageSpec("S0", "复合攻击开始", ("attack.start",),
+                  pause_at="after_scheduler"),
+        StageSpec("S1", "遥测位置被篡改", ("uav.telemetry.tampered",)),
+        StageSpec("S2", "RID 失效/仿冒", ("uav.rid.invalid", "uav.rid.spoof"),
+                  wait_for=("S1",), wait_ref="S1", wait_s=0.2),
+        StageSpec("S3", "克隆证书", ("record.clone",),
+                  predicate=lambda e: _data(e).get("stream") == "auth.cert",
+                  wait_for=("S2",), wait_ref="S2", wait_s=0.2),
+        StageSpec("S4", "越权 C2 指令", ("uav.c2.inject",),
+                  wait_for=("S3",), wait_ref="S3", wait_s=0.2),
+        StageSpec("S5", "UTM 拒绝越权指令", ("utm.command.reject",),
+                  wait_for=("S4",), wait_ref="S4", wait_s=0.2),
+        StageSpec("END", "攻击结束", ("attack.end",)),
+    ),
+)
+
+
+for _prof in (U1_PROFILE, U2_PROFILE, U3_PROFILE, U4_PROFILE,
+              U5_PROFILE, U6_PROFILE):
+    PROFILES[_prof.id.upper()] = _prof
+
 
 def profile_for(atype: str | None) -> TraceProfile:
     return PROFILES.get(str(atype or ""), DEFAULT_PROFILE)
