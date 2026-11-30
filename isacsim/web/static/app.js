@@ -142,7 +142,7 @@
       if (viewMode === "overlay") {
         ctx.fillStyle = "rgba(6,12,18,.38)";
         ctx.fillRect(0, 0, w, h);
-        drawCoreOverlay(false, 112);
+        drawCoreOverlay(false, 18, 170, 0.70, 18);
       }
       return;
     }
@@ -619,7 +619,8 @@
     coreBoxes.push({ id, x, y, w, h, node, status });
   }
 
-  function drawCoreOverlay(full, bottom_offset = 18) {
+  function drawCoreOverlay(full, bottom_offset = 18, top_offset = null, alpha = 0.93,
+                           left_offset = null) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     coreBoxes = [];
     if (!state) {
@@ -636,14 +637,16 @@
     // 叠加视图：右下角较小面板，避免遮挡右侧道路；核心网视图：居中大图
     const pw = full ? Math.min(w * 0.86, 980) : Math.min(Math.max(430, w * 0.32), 520);
     const ph = full ? Math.min(h * 0.78, 620) : Math.min(Math.max(270, h * 0.32), 330);
-    const px = full ? (w - pw) / 2 : w - pw - margin;
-    const py = full ? (h - ph) / 2 : h - ph - bottom_offset;
+    const px = full ? (w - pw) / 2
+      : (left_offset === null ? w - pw - margin : left_offset);
+    const py = full ? (h - ph) / 2
+      : (top_offset === null ? h - ph - bottom_offset : top_offset);
     const scale = full ? 1.18 : 0.90;
 
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(px, py, pw, ph, 12);
-    ctx.fillStyle = "rgba(10,17,25,.93)";
+    ctx.fillStyle = `rgba(10,17,25,${alpha})`;
     ctx.fill();
     ctx.strokeStyle = "rgba(64,88,112,.85)";
     ctx.lineWidth = 1;
