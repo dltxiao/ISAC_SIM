@@ -454,6 +454,13 @@ class Simulation:
         uavs = []
         if self.airspace is not None:
             for u in self.airspace.uavs().values():
+                rt = self.airspace.runtime(u.uav_id)
+                plan = (self.utm.plans_for(u.uav_id)[0]
+                        if self.utm is not None else {})
+                order = None
+                if self.logistics is not None:
+                    order = next((o for o in self.logistics.orders.values()
+                                  if o.get("uav_id") == u.uav_id), None)
                 uavs.append({
                     "id": u.uav_id, "mission_id": u.mission_id,
                     "x": round(u.x, 2), "y": round(u.y, 2), "z": round(u.z, 2),
@@ -461,6 +468,10 @@ class Simulation:
                     "link_state": u.link_state, "rid_state": u.rid_state,
                     "speed": round(u.speed_mps, 2),
                     "flags": self.flags.get(u.uav_id, []),
+                    "waypoint_idx": rt.target_idx if rt is not None else None,
+                    "plan_id": plan.get("plan_id"),
+                    "plan_revision": plan.get("revision"),
+                    "order_status": (order or {}).get("status"),
                 })
         snap = self.stats.snapshot()
         snap.update({
@@ -502,12 +513,19 @@ class Simulation:
                 "geofences": [{"id": g.id, "polygon": g.polygon}
                               for g in self.scene.airspace.geofences],
             }
+            chain_snap = (self.chain_layer.snapshot()
+                          if self.chain_layer is not None else None)
             snap["lowalt"] = {
                 "conflicts": self.airspace.conflicts(),
                 "state": self.state_layer.snapshot() if self.state_layer is not None else None,
-                "chain": self.chain_layer.snapshot() if self.chain_layer is not None else None,
+                "chain": chain_snap,
+                "chains": (chain_snap or {}).get("chains", []),
                 "defense": self.defense_layer.snapshot() if self.defense_layer is not None else None,
             }
+            if self.utm is not None:
+                snap["utm"] = self.utm.snapshot()
+            if self.logistics is not None:
+                snap["logi"] = self.logistics.snapshot()
         if self.core is not None:
             snap["core"] = self.core.snapshot()
         if self.platform is not None:

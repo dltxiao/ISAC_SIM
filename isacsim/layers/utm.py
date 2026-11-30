@@ -1,13 +1,17 @@
-"""UTM/空域管理：飞行计划、授权、围栏与冲突告警。
+"""UTM/空域管理：飞行计划、授权、围栏与 4D 冲突调配。
 
-P0 只做监管语义，不做完整 4D 调配；冲突只告警，不直接改 UAV 航路。
+4D 调配只输出计划修订与合法 C2 指令；不直接改 UAV 真值航路。
 """
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Any
 
 from ..config import SceneCfg
+
+from .utm_deconflict import (choose_maneuvers, find_conflicts,
+                              predict_trajectory, separation)
 
 
 class UtmLayer:
@@ -22,6 +26,11 @@ class UtmLayer:
         self._orders: dict[str, str] = {}
         self._cmd_seq = 0
         self._last_conflict_cmd: dict[str, float] = {}
+        # 4D 调配状态：每架 UAV 至多一个在执行的机动。
+        self._maneuvers: dict[str, dict[str, Any]] = {}
+        self._last_4d_check = -1e9
+        self._deconflict_seq = 0
+        self._last_4d_conflicts: list[Any] = []
 
     # ------------------------------------------------------------------
     def _plan_payload(self, mission, status: str, reason: str = "") -> dict[str, Any]:
@@ -139,55 +148,289 @@ class UtmLayer:
                 "action": "monitor",
                 "horizontal_m": c["horizontal_m"], "vertical_m": c["vertical_m"],
             })
-            self._speed_advisory(ctx, c)
 
+        self._deconflict(ctx, airspace)
+        self._monitor_maneuvers(ctx, airspace)
 
+    # ------------------------------------------------------------------
+    # 4D 调配
+    def _deconflict(self, ctx, airspace) -> None:
+        """短时 4D 预测 → 间隔冲突 → 计划修订/C2 机动。
 
-    def _speed_advisory(self, ctx, c: dict[str, Any]) -> None:
-        """简单 4D 调配：冲突对中选一架，发“保持航路、降速”C2。
-
-        只在前一阶段生效（TTL 8 s），不更改计划/航路；P0 不做完整 4D 航迹重规划。
+        预测周期 0.5 s、视界 20 s；同一 UAV 同时只执行一个机动，避免指令抖动。
         """
-        airspace = getattr(ctx, "airspace", None)
-        if airspace is None:
+        if ctx.t - self._last_4d_check < 0.5:
             return
-        pair = tuple(sorted((str(c["a"]), str(c["b"]))))
-        key = f"speed:{pair[0]}:{pair[1]}"
-        if ctx.t - self._last_conflict_cmd.get(key, -1e9) < 10.0:
+        self._last_4d_check = ctx.t
+        self._last_4d_conflicts = []
+        states = {uid: u for uid, u in ctx.uavs.items()
+                  if u.z > 1.0 and u.phase not in ("PARKED", "LANDED", "RECHARGE",
+                                                   "EMERGENCY_LAND")}
+        if len(states) < 2:
             return
-        uid = None
-        for cand in pair:
-            u = ctx.uavs.get(cand)
-            if u is not None and u.phase in ("CRUISE", "APPROACH", "RETURN"):
-                uid = cand
-                break
-        if uid is None:
+        routes = {uid: airspace.remaining_route(uid) for uid in states}
+        routes = {uid: rp for uid, rp in routes.items() if rp}
+        if len(routes) < 2:
             return
-        target = airspace.target_of(uid)
-        plan = self.plans_for(uid)
-        if target is None or not plan:
+        corridors: dict[str, tuple[float, float]] = {}
+        for uid in routes:
+            c = airspace.corridor_of(uid)
+            if c is not None:
+                corridors[uid] = (float(c.z_min_m), float(c.z_max_m))
+        trajs = {uid: predict_trajectory(states[uid], routes[uid],
+                                         horizon_s=20.0, dt=1.0)
+                 for uid in routes}
+        conflicts = find_conflicts(trajs)
+        self._last_4d_conflicts = conflicts
+        if not conflicts:
             return
-        self._last_conflict_cmd[key] = ctx.t
+        for m in choose_maneuvers(conflicts, states, routes, corridors, limit=2):
+            if m.uav_id in self._maneuvers:
+                continue
+            if ctx.t - self._last_conflict_cmd.get(m.uav_id, -1e9) < 5.0:
+                continue
+            self._apply_maneuver(ctx, airspace, m, trajs.get(m.uav_id, []))
+
+    def _apply_maneuver(self, ctx, airspace, m, traj) -> None:
+        plans = self.plans_for(m.uav_id)
+        if not plans:
+            return
+        plan = dict(plans[0])
+        u = ctx.uavs[m.uav_id]
+        if m.kind == "hold":
+            z = float(u.z)
+        else:
+            z = max(0.0, float(m.altitude_m))
+        if not self._send_maneuver_cmd(
+                ctx, airspace, m.uav_id, plan, m.kind, z, m.speed_mps,
+                m.hold_s, reason=m.kind, action="deconflict",
+                peer=m.peer, t_loss=m.t_loss, before_m=m.before_m,
+                after_m=m.after_m):
+            return
+
+        revision = int(plan.get("revision", 0)) + 1
+        valid_until = round(ctx.t + (max(4.0, m.hold_s) if m.kind == "hold" else 10.0), 3)
+        # 计划修订附 4D 航路增量：首个航点换高度层，其余保持标称高度；
+        # ETA 由剩余航路距离/机动速度估算，供监管/回放核对。
+        route = airspace.remaining_route(m.uav_id)
+        waypoints = []
+        eta = 0.0
+        prev = (u.x, u.y, u.z)
+        for i, rp in enumerate(route[:5]):
+            eta += math.hypot(rp.x - prev[0], rp.y - prev[1]) / max(1.0, m.speed_mps)
+            waypoints.append({
+                "x": round(rp.x, 2), "y": round(rp.y, 2),
+                "z": round(z if i == 0 else rp.z, 2),
+                "eta_s": round(ctx.t + eta, 2),
+            })
+            prev = (rp.x, rp.y, rp.z)
+        plan.update({
+            "revision": revision,
+            "status": "active",
+            "resolution": {
+                **m.as_dict(), "issued_at": round(ctx.t, 3),
+                "valid_until": valid_until, "action": "apply",
+            },
+            "waypoints": waypoints,
+            "slot": {
+                "uav_id": m.uav_id, "peer": m.peer,
+                "t_enter": round(ctx.t + m.t_loss, 2),
+                "t_exit": round(ctx.t + m.t_loss + 4.0, 2),
+                "z_m": round(z, 2), "speed_mps": round(m.speed_mps, 2),
+            },
+            "trajectory": [p.as_dict() for p in traj[:6]],
+        })
+        self._store_plan(plan)
+        ctx.emit("utm.flightplan", "utm:UTM-01", f"uav:{m.uav_id}", dict(plan))
+        self._deconflict_seq += 1
+        ctx.emit("utm.deconflict", "utm:UTM-01", f"uav:{m.uav_id}", {
+            "action": "apply", "deconflict_id": f"4D-{self._deconflict_seq:03d}",
+            **m.as_dict(), "plan_id": plan["plan_id"], "revision": revision,
+            "valid_until": valid_until,
+        })
+        self._last_conflict_cmd[m.uav_id] = ctx.t
+        self._maneuvers[m.uav_id] = {
+            "peer": m.peer, "kind": m.kind, "issued_at": ctx.t,
+            "first_issued_at": ctx.t,
+            "altitude_m": z, "speed_mps": m.speed_mps, "hold_s": m.hold_s,
+            "until": valid_until, "plan_id": plan["plan_id"],
+            "revision": revision,
+        }
+
+    def _send_maneuver_cmd(self, ctx, airspace, uid: str, plan: dict[str, Any],
+                           kind: str, altitude_m: float, speed_mps: float,
+                           hold_s: float, *, reason: str, action: str,
+                           peer: str, t_loss: float, before_m: float,
+                           after_m: float) -> bool:
+        ahead = self._ahead_point(airspace, uid)
+        if ahead is None:
+            return False
+        u = ctx.uavs.get(uid)
+        if u is None:
+            return False
+        if kind == "hold":
+            cmd, params = "hover", {"ttl_s": round(max(4.0, hold_s), 2)}
+            alt = float(u.z)
+        else:
+            cmd = "goto"
+            alt = max(0.0, float(altitude_m))
+            params = {
+                "x": round(float(ahead.x), 2), "y": round(float(ahead.y), 2),
+                "z": round(alt, 2), "speed_mps": round(max(2.0, speed_mps), 2),
+                "ttl_s": 10.0,
+            }
         self._cmd_seq += 1
-        u = ctx.uavs[uid]
-        speed = max(5.0, min(12.0, u.speed_mps * 0.6))
+        seq = 700000 + self._cmd_seq
         queue = ctx.extras.setdefault("lowalt", {}).setdefault("commands", [])
         queue.append({
-            "uav_id": uid, "cmd": "goto",
-            "params": {"x": round(target.x, 2), "y": round(target.y, 2),
-                       "z": round(target.z, 2), "speed_mps": round(speed, 2),
-                       "ttl_s": 8.0},
-            "seq": 700000 + self._cmd_seq, "nonce": f"utm-spd-{self._cmd_seq}",
+            "uav_id": uid, "cmd": cmd, "params": params,
+            "seq": seq, "nonce": f"utm-4d-{self._cmd_seq}",
             "issued_at": round(ctx.t, 3), "issued_by": "utm:UTM-01",
-            "plan_id": plan[0]["plan_id"], "auth_result": "pass",
+            "plan_id": plan["plan_id"], "auth_result": "pass",
             "direction": "ul",
         })
         ctx.emit("utm.command", "utm:UTM-01", f"uav:{uid}", {
-            "uav_id": uid, "plan_id": plan[0]["plan_id"], "cmd": "goto",
-            "seq": 700000 + self._cmd_seq, "action": "speed",
-            "reason": "conflict", "peer": pair[1] if pair[0] == uid else pair[0],
-            "speed_mps": round(speed, 2), "issued_by": "utm:UTM-01",
+            "uav_id": uid, "plan_id": plan["plan_id"], "cmd": cmd,
+            "seq": seq, "action": action, "reason": reason,
+            "maneuver": kind, "peer": peer,
+            "t_loss_s": round(t_loss, 2),
+            "separation_before_m": round(before_m, 2),
+            "separation_after_m": round(after_m, 2),
+            "speed_mps": round(speed_mps, 2), "altitude_m": round(alt, 2),
+            "issued_by": "utm:UTM-01",
         })
+        return True
+
+    def _nominal_traj(self, ctx, airspace, uid: str):
+        u = ctx.uavs.get(uid)
+        route = airspace.remaining_route(uid)
+        if u is None or not route:
+            return None
+        rt = airspace.runtime(uid)
+        speed = rt.type_cfg.max_speed_mps if rt is not None else max(1.0, u.speed_mps)
+        nominal = replace(u, z=float(route[0].z), vz=0.0)
+        return predict_trajectory(nominal, route, speed_mps=speed)
+
+    def _release_is_safe(self, ctx, airspace, uid: str, peer: str) -> bool:
+        a = self._nominal_traj(ctx, airspace, uid)
+        b = self._nominal_traj(ctx, airspace, peer)
+        if a is None or b is None:
+            return False
+        return not separation(a, b).conflict
+
+    def _monitor_maneuvers(self, ctx, airspace) -> None:
+        active = {uid for c in self._last_4d_conflicts for uid in (c.a, c.b)}
+        for uid, m in list(self._maneuvers.items()):
+            age = ctx.t - float(m.get("first_issued_at", m["issued_at"]))
+            if age < 6.0:
+                continue
+            if uid not in active and self._release_is_safe(
+                    ctx, airspace, uid, str(m["peer"])):
+                self._release_maneuver(ctx, airspace, uid, "clear")
+                continue
+            if ctx.t < float(m["until"]):
+                continue
+            # 冲突仍在（或恢复标称后会再次冲突）：延长机动，避免抖动。
+            plans = self.plans_for(uid)
+            if not plans:
+                self._release_maneuver(ctx, airspace, uid, "no_plan")
+                continue
+            plan = dict(plans[0])
+            if not self._send_maneuver_cmd(
+                    ctx, airspace, uid, plan, m["kind"], float(m["altitude_m"]),
+                    float(m["speed_mps"]), float(m["hold_s"]),
+                    reason="renew", action="renew", peer=m["peer"],
+                    t_loss=0.0, before_m=0.0, after_m=0.0):
+                continue
+            m["until"] = ctx.t + 10.0
+            m["revision"] = int(m.get("revision", 0)) + 1
+            plan["revision"] = m["revision"]
+            plan["status"] = "active"
+            plan["resolution"] = {
+                **plan.get("resolution", {}),
+                "action": "renew", "valid_until": round(m["until"], 3),
+                "renewed_at": round(ctx.t, 3),
+            }
+            self._store_plan(plan)
+            ctx.emit("utm.flightplan", "utm:UTM-01", f"uav:{uid}", dict(plan))
+            self._deconflict_seq += 1
+            ctx.emit("utm.deconflict", "utm:UTM-01", f"uav:{uid}", {
+                "action": "renew", "deconflict_id": f"4D-{self._deconflict_seq:03d}",
+                "uav_id": uid, "peer": m["peer"], "maneuver": m["kind"],
+                "reason": "conflict_persists",
+                "valid_until": round(m["until"], 3),
+                "revision": m["revision"],
+            })
+
+    def _release_maneuver(self, ctx, airspace, uid: str, reason: str) -> None:
+        m = self._maneuvers.pop(uid, None)
+        if m is None:
+            return
+        self._last_conflict_cmd[uid] = ctx.t
+        plans = self.plans_for(uid)
+        plan = dict(plans[0]) if plans else None
+        ahead = self._ahead_point(airspace, uid)
+        u = ctx.uavs.get(uid)
+        if plan is not None and ahead is not None and u is not None:
+            self._cmd_seq += 1
+            seq = 700000 + self._cmd_seq
+            queue = ctx.extras.setdefault("lowalt", {}).setdefault("commands", [])
+            queue.append({
+                "uav_id": uid, "cmd": "goto",
+                "params": {"x": round(float(ahead.x), 2),
+                           "y": round(float(ahead.y), 2),
+                           "z": round(float(ahead.z), 2),
+                           "speed_mps": round(float(u.speed_mps), 2),
+                           "ttl_s": 6.0},
+                "seq": seq, "nonce": f"utm-rel-{self._cmd_seq}",
+                "issued_at": round(ctx.t, 3), "issued_by": "utm:UTM-01",
+                "plan_id": plan["plan_id"], "auth_result": "pass",
+                "direction": "ul",
+            })
+            revision = int(plan.get("revision", 0)) + 1
+            plan["revision"] = revision
+            plan["resolution"] = {**plan.get("resolution", {}),
+                                  "action": "released",
+                                  "released_at": round(ctx.t, 3),
+                                  "reason": reason}
+            self._store_plan(plan)
+            ctx.emit("utm.flightplan", "utm:UTM-01", f"uav:{uid}", dict(plan))
+            ctx.emit("utm.command", "utm:UTM-01", f"uav:{uid}", {
+                "uav_id": uid, "plan_id": plan["plan_id"], "cmd": "goto",
+                "seq": seq, "action": "release", "reason": reason,
+                "issued_by": "utm:UTM-01",
+            })
+        self._deconflict_seq += 1
+        ctx.emit("utm.deconflict", "utm:UTM-01", f"uav:{uid}", {
+            "action": "release", "deconflict_id": f"4D-{self._deconflict_seq:03d}",
+            "uav_id": uid, "peer": m["peer"], "maneuver": m["kind"],
+            "reason": reason, "issued_at": round(ctx.t, 3),
+            "revision": int(plan.get("revision", 0)) if plan else m["revision"],
+        })
+
+    @staticmethod
+    def _ahead_point(airspace, uid: str):
+        route = airspace.remaining_route(uid)
+        if not route:
+            return None
+        u = airspace.uavs().get(uid)
+        # 取当前目标之后的一个点，避免把“起降场/刚经过的航点”当作机动目标；
+        # 这保证 C2 是沿航路前推，而不是让 UAV 掉头。
+        idx = min(1, len(route) - 1)
+        if len(route) >= 3 and u is not None:
+            if math.hypot(route[idx].x - u.x, route[idx].y - u.y) < 10.0:
+                idx += 1
+        return route[idx]
+
+    def _store_plan(self, plan: dict[str, Any]) -> None:
+        for key, item in self.plans.items():
+            if item.get("plan_id") == plan.get("plan_id"):
+                self.plans[key] = plan
+                return
+        for mission in (self.scene.uavs.missions if self.scene.uavs else []):
+            if f"PLAN-{mission.id}" == plan.get("plan_id"):
+                self.plans[mission.id] = plan
+                return
 
     def _emit_geofence(self, ctx, uav, gf, event: str, plan: dict[str, Any]) -> None:
         ctx.emit("utm.geofence", "utm:UTM-01", f"uav:{uav.uav_id}", {
@@ -225,4 +468,9 @@ class UtmLayer:
 
     def snapshot(self) -> dict[str, Any]:
         return {"plans": list(self.plans.values()),
-                "authorized": sorted(self.authorized)}
+                "authorized": sorted(self.authorized),
+                "maneuvers": [dict(m) for m in self._maneuvers.values()],
+                "conflicts": [{"a": c.a, "b": c.b, "t_loss_s": c.t_loss,
+                               "horizontal_m": c.horizontal_m,
+                               "vertical_m": c.vertical_m}
+                              for c in self._last_4d_conflicts]}

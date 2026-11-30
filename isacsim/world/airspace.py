@@ -239,15 +239,31 @@ class AirspaceBackend:
     # ------------------------------------------------------------------
     def _build_route(self, dock: DockCfg, corridor: CorridorCfg,
                      drop: DeliveryPointCfg) -> list[RoutePoint]:
-        wps = corridor.waypoints
-        first = wps[0]
-        route = [RoutePoint(dock.x, dock.y, max(5.0, dock.z), "TAKEOFF"),
-                 RoutePoint(float(first[0]), float(first[1]), float(first[2]), "CLIMB")]
-        for wp in wps[1:]:
-            route.append(RoutePoint(float(wp[0]), float(wp[1]), float(wp[2]), "CRUISE"))
+        """按“dock → 走廊入口 → 沿走廊到投放点 → 反向返航”生成航路。
+
+        同一走廊可能从两端使用：先找离 dock / drop 最近的航路点，再按方向
+        截取走廊段，避免 DOCK-02 的 UAV 反向飞回走廊起点。
+        """
+        wps = list(corridor.waypoints)
+        if not wps:
+            return []
+        def nearest(x: float, y: float) -> int:
+            return min(range(len(wps)), key=lambda i: math.hypot(
+                float(wps[i][0]) - x, float(wps[i][1]) - y))
+        i_dock = nearest(dock.x, dock.y)
+        i_drop = nearest(drop.x, drop.y)
+        if i_dock <= i_drop:
+            leg = wps[i_dock:i_drop + 1]
+        else:
+            leg = list(reversed(wps[i_drop:i_dock + 1]))
+        route = [RoutePoint(dock.x, dock.y, max(5.0, dock.z), "TAKEOFF")]
+        for j, wp in enumerate(leg):
+            route.append(RoutePoint(
+                float(wp[0]), float(wp[1]), float(wp[2]),
+                "CLIMB" if j == 0 else "CRUISE"))
         route.append(RoutePoint(drop.x, drop.y, drop.z, "APPROACH"))
         route.append(RoutePoint(drop.x, drop.y, drop.z, "HOVER_DROP"))
-        for wp in reversed(wps):
+        for wp in reversed(leg):
             route.append(RoutePoint(float(wp[0]), float(wp[1]), float(wp[2]), "RETURN"))
         route.append(RoutePoint(dock.x, dock.y, max(5.0, dock.z), "DESCENT"))
         route.append(RoutePoint(dock.x, dock.y, dock.z, "DESCENT"))
@@ -325,6 +341,18 @@ class AirspaceBackend:
         if rt.target_idx >= len(rt.route):
             return rt.route[-1]
         return rt.route[rt.target_idx]
+
+    def remaining_route(self, uav_id: str) -> list[RoutePoint]:
+        """当前航路点及之后的航路；供 UTM 4D 预测/调配只读使用。"""
+        rt = self._runtimes.get(uav_id)
+        if rt is None or not rt.route:
+            return []
+        idx = min(max(0, rt.target_idx), len(rt.route) - 1)
+        return list(rt.route[idx:])
+
+    def corridor_of(self, uav_id: str) -> CorridorCfg | None:
+        rt = self._runtimes.get(uav_id)
+        return rt.corridor if rt is not None else None
 
     # ------------------------------------------------------------------
     def step(self, t: float | None = None) -> None:
