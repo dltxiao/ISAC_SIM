@@ -35,7 +35,15 @@ STALE_ALLOW_FILES = {
     "docs/13-低空无人机场景概要设计.md",    # D4 记录了 v2→v3 的决策
     "docs/17-前后端评审汇总与统一意见-2026-12-01.md",  # 评审时的旧基线分析
 }
-SKIP_DIRS = {"assets", "__pycache__", ".git"}
+SKIP_DIRS = {"assets", "__pycache__", ".git", "archive"}
+MASTER = DOCS / "01-总体设计.md"
+PART2 = "## 第二部分 车联网场景"
+PART3 = "## 第三部分 无人机场景"
+SYMMETRIC = [
+    "### 1 场景定位与需求", "### 2 世界与领域模型", "### 3 感知与通信",
+    "### 5 攻击与防御", "### 6 数据契约扩展", "### 7 Web 与追踪",
+    "### 8 配置、性能与验收", "### 9 实现与测试",
+]
 SKIP_INDEX_COVERAGE = {"review", "archive"}
 
 
@@ -107,6 +115,30 @@ def covered(p: Path, idx: str) -> bool:
     return False
 
 
+
+def check_master(p: Path, text: str) -> list[str]:
+    """总体设计结构：三部分 + 两场景 9 节模板对称。"""
+    if p != MASTER:
+        if p == INDEX:
+            return []
+        if "> 状态：总体设计" in text:
+            return [f"{rel(p)}: 只能有一个总体设计，现行总体设计应为 {rel(MASTER)}"]
+        return []
+    errs = []
+    if "> 状态：总体设计" not in text:
+        errs.append(f"{rel(p)}: 状态必须是“总体设计”")
+    for part in (PART2, PART3):
+        if part not in text:
+            errs.append(f"{rel(p)}: 缺少 {part}")
+    for h in SYMMETRIC:
+        if text.count(h) < 2:
+            errs.append(f"{rel(p)}: 第二/三部分应各有一个 `{h}`")
+    if text.count("### 4 ") < 2:
+        errs.append(f"{rel(p)}: 第二/三部分应各有一个第 4 节")
+    return errs
+
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true", help="JSON 输出")
@@ -129,6 +161,7 @@ def main() -> int:
         errors += check_line_links(p, text)
         errors += check_status(p, text)
         errors += check_stale(p, text)
+        errors += check_master(p, text)
         if p.stat().st_size > 40 * 1024 or len(text.splitlines()) > 800:
             warnings.append(
                 f"{rel(p)}: 体量较大（{len(text.splitlines())} 行 / "
