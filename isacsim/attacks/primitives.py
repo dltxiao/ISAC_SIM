@@ -121,7 +121,7 @@ class PrimitiveAttack(AttackInstance):
         if kind == "brake_inject":
             if not self._brake_done and ctx.t >= self.t0 + 0.5:
                 self._brake_done = True
-                control = ctx.extras.get("layers", {}).get("control")
+                control = ctx.layer("control")
                 if control is not None and self.veh_id in ctx.vehicles:
                     control.inject_brake(ctx, self.veh_id, decel=4.0 + 2.0 * amp, duration=1.5)
         elif kind == "jam":

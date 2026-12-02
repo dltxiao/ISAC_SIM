@@ -42,7 +42,7 @@ def _free_port() -> int:
 class SumoBackend:
     def __init__(self, net: str | Path, route: str | Path, seed: int = 11,
                  step_s: float = 0.05, log_dir: str | Path | None = None,
-                 port: int | None = None) -> None:
+                 port: int | None = None, stats=None) -> None:
         self.net = str(Path(net).resolve())
         self.route = str(Path(route).resolve())
         self.seed = int(seed)
@@ -55,6 +55,7 @@ class SumoBackend:
         self._states: dict[str, VehicleState] = {}
         self._log_fh = None
         self._closed = False
+        self.stats = stats
 
     # ------------------------------------------------------------------
     def _log_path(self) -> Path | None:
@@ -184,23 +185,28 @@ class SumoBackend:
             pass
         self.traci.vehicle.add(vid, route_id, typeID=type_id, depart="now")
 
+    def _actuator_error(self, action: str, target: str, exc: BaseException) -> None:
+        """执行器失败不再静默：计入 RunStats，便于区分"攻击没生效"和"执行器没执行"。"""
+        if self.stats is not None:
+            self.stats.actuator_error(action, target, exc)
+
     def remove_vehicle(self, vid: str) -> None:
         try:
             self.traci.vehicle.remove(vid)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            self._actuator_error("remove_vehicle", vid, exc)
 
     def slow_down(self, vid: str, speed: float, duration: float) -> None:
         try:
             self.traci.vehicle.slowDown(vid, max(0.0, speed), max(0.0, duration))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            self._actuator_error("slow_down", vid, exc)
 
     def set_speed(self, vid: str, speed: float) -> None:
         try:
             self.traci.vehicle.setSpeed(vid, max(0.0, speed))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            self._actuator_error("set_speed", vid, exc)
 
     def signal_state(self, tls_id: str) -> str:
         try:

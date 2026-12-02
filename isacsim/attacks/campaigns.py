@@ -181,7 +181,7 @@ class CampaignA2(AttackInstance):
         ctx.extras["link_jam"] = ctx.extras.get("link_jam", 0.0) + self.jam
         if not self._brake_done and ctx.t >= self.t0 + 1.0:
             self._brake_done = True
-            control = ctx.extras.get("layers", {}).get("control")
+            control = ctx.layer("control")
             if control is not None and self.veh_id in ctx.vehicles:
                 control.inject_brake(ctx, self.veh_id,
                                      decel=_level(self.spec.amplitude, 3.0, 5.5),
@@ -291,7 +291,7 @@ class CampaignA3(AttackInstance):
 
     def _pick_pair(self, ctx) -> bool:
         """开局挑一辆“受害车”：装备 ADAS、在跑、有服务传感器。"""
-        sensing = ctx.extras.get("layers", {}).get("sensing")
+        sensing = ctx.layer("sensing")
         if sensing is None:
             return False
         sensors = [s for s in self.scene.sensors if s.kind in ("rsu", "gnb")]
@@ -323,7 +323,7 @@ class CampaignA3(AttackInstance):
         ego = ctx.vehicles.get(self.veh_id)
         if ego is None:
             return
-        sensing = ctx.extras.get("layers", {}).get("sensing")
+        sensing = ctx.layer("sensing")
         sensors = [s for s in self.scene.sensors if s.kind in ("rsu", "gnb")]
         sensor = serving_sensor(ego, sensors)
         if sensor is None or sensing is None:
@@ -409,7 +409,7 @@ class CampaignA3(AttackInstance):
         sensor = serving_sensor(ego, sensors)
         if sensor is None or sensor.id != self.sensor_id:
             return True
-        sensing = ctx.extras.get("layers", {}).get("sensing")
+        sensing = ctx.layer("sensing")
         if sensing is None:
             return False
         target = f"veh:{self.lead_id}"
@@ -427,7 +427,7 @@ class CampaignA3(AttackInstance):
         frac = max(0.0, min(1.0, (ctx.t - self.t0) / max(self.spec.duration, 1e-6)))
         if not self._cmd_done and frac >= 0.6:
             self._cmd_done = True
-            control = ctx.extras.get("layers", {}).get("control")
+            control = ctx.layer("control")
             if control is not None and self.veh_id in ctx.vehicles:
                 # 幅度随偏移进度递增：偏得越深，这条伪指令越重
                 amp = max(0.0, min(1.0, self.spec.amplitude))
@@ -682,8 +682,8 @@ class CampaignA5(AttackInstance):
         ctx.extras["platform_ingest_delay_ms"] = self._ingest_delay()
         if not self._has_control:
             # 云控腿不再“token 为空就静默跳过”，等到平台就绪再提交（审核 R1）
-            self._try_control(ctx, ctx.extras.get("layers", {}).get("platform"))
-        core = ctx.extras.get("layers", {}).get("core")
+            self._try_control(ctx, ctx.layer("platform"))
+        core = ctx.layer("core")
         if core is None:
             return
         if (not self._detached and
@@ -702,7 +702,7 @@ class CampaignA5(AttackInstance):
         self._sent += n
 
     def stop(self, ctx) -> None:
-        core = ctx.extras.get("layers", {}).get("core")
+        core = ctx.layer("core")
         if core is not None:
             core.purge_synthetic(ctx, "imsi-")
             core.schedule_purge("imsi-", ctx.t + 0.4)
@@ -806,9 +806,9 @@ class CampaignA7(AttackInstance):
             self._inject(ctx)
 
     def _inject(self, ctx) -> None:
-        platform = ctx.extras.get("layers", {}).get("platform")
-        control = ctx.extras.get("layers", {}).get("control")
-        core = ctx.extras.get("layers", {}).get("core")
+        platform = ctx.layer("platform")
+        control = ctx.layer("control")
+        core = ctx.layer("core")
         if platform is None or control is None:
             return
         self._injected += 1
@@ -835,7 +835,7 @@ class CampaignA7(AttackInstance):
         return round(self._injected / max(1e-6, span), 2)
 
     def stop(self, ctx) -> None:
-        core = ctx.extras.get("layers", {}).get("core")
+        core = ctx.layer("core")
         if core is not None and self._route_set:
             core.upf.restore_route(ctx)
         ev = getattr(self, "truth_event", None)
@@ -893,7 +893,7 @@ class CampaignA9(AttackInstance):
                 if is_equipped(v.vid, self.scene.vehicles.equipped_ratio)]
 
     def ready(self, ctx) -> tuple[bool, str]:
-        platform = ctx.extras.get("layers", {}).get("platform")
+        platform = ctx.layer("platform")
         if platform is None:
             return False, "platform not ready"
         if not getattr(platform, "tenant_token_id", ""):
@@ -904,7 +904,7 @@ class CampaignA9(AttackInstance):
 
     def start(self, ctx) -> None:
         super().start(ctx)
-        platform = ctx.extras.get("layers", {}).get("platform")
+        platform = ctx.layer("platform")
         if platform is None:
             self.finished = True
             return
@@ -934,7 +934,7 @@ class CampaignA9(AttackInstance):
                                 f"token={self._token}，decel={self.brake_decel}")
 
     def _submit(self, ctx) -> None:
-        platform = ctx.extras.get("layers", {}).get("platform")
+        platform = ctx.layer("platform")
         if platform is None or not self._token:
             return
         platform.submit_control(
@@ -1008,7 +1008,7 @@ class CampaignA6(AttackInstance):
 
     # ---- 生命周期 -------------------------------------------------------
     def _candidates(self, ctx) -> list[str]:
-        core = ctx.extras.get("layers", {}).get("core")
+        core = ctx.layer("core")
         sessions = getattr(getattr(core, "smf", None), "sessions", None) or {}
         return sorted(v for v in sessions if v in ctx.vehicles)
 
@@ -1022,8 +1022,8 @@ class CampaignA6(AttackInstance):
 
     def start(self, ctx) -> None:
         super().start(ctx)
-        core = ctx.extras.get("layers", {}).get("core")
-        platform = ctx.extras.get("layers", {}).get("platform")
+        core = ctx.layer("core")
+        platform = ctx.layer("platform")
         if core is None or platform is None:
             self.finished = True
             return
@@ -1067,12 +1067,12 @@ class CampaignA6(AttackInstance):
         veh = ctx.vehicles.get(self.veh_id)
         if veh is None:
             return
-        control = ctx.extras.get("layers", {}).get("control")
+        control = ctx.layer("control")
         if control is not None:
             control.inject_brake(ctx, self.veh_id, decel=self.brake_decel, duration=1.0)
 
     def stop(self, ctx) -> None:
-        core = ctx.extras.get("layers", {}).get("core")
+        core = ctx.layer("core")
         if core is not None and self._applied:
             # 恢复到攻击前的原值，而不是硬写 79（基线可能是别的档）
             core.smf.modify_qos(ctx, self.veh_id, five_qi=self.old_5qi,
@@ -1151,8 +1151,8 @@ class CampaignA8(AttackInstance):
 
     def start(self, ctx) -> None:
         super().start(ctx)
-        core = ctx.extras.get("layers", {}).get("core")
-        platform = ctx.extras.get("layers", {}).get("platform")
+        core = ctx.layer("core")
+        platform = ctx.layer("platform")
         if core is None or platform is None or not ctx.vehicles:
             self.finished = True
             return
@@ -1205,12 +1205,12 @@ class CampaignA8(AttackInstance):
         if self._done:
             return
         self._done = True
-        control = ctx.extras.get("layers", {}).get("control")
+        control = ctx.layer("control")
         if control is not None:
             control.inject_brake(ctx, self.veh_id, decel=self.brake_decel, duration=1.0)
 
     def stop(self, ctx) -> None:
-        platform = ctx.extras.get("layers", {}).get("platform")
+        platform = ctx.layer("platform")
         if platform is not None and not platform.subs.active_for("denm"):
             platform.subscribe(ctx, tenant=platform.tenant,
                                event_types=["cpm", "denm", "spat"],
@@ -1285,14 +1285,14 @@ class CampaignA10(AttackInstance):
 
     def start(self, ctx) -> None:
         super().start(ctx)
-        core = ctx.extras.get("layers", {}).get("core")
-        platform = ctx.extras.get("layers", {}).get("platform")
+        core = ctx.layer("core")
+        platform = ctx.layer("platform")
         if core is None or platform is None or not ctx.vehicles:
             self.finished = True
             return
         # 选 victim 时优先“当前真的被某个传感器看到”的车：A10 的雷达腿要靠
         # 目标列表里的回波，选一辆整段都不可见的车，hook 就是空转。
-        sensing = ctx.extras.get("layers", {}).get("sensing")
+        sensing = ctx.layer("sensing")
         last = getattr(sensing, "last_objects", {}) or {}
         seen: dict[str, str] = {}
         for sensor in self.scene.sensors:
@@ -1357,7 +1357,7 @@ class CampaignA10(AttackInstance):
     def _lock_sensor(self, ctx) -> None:
         if self._sensor_locked:
             return
-        sensing = ctx.extras.get("layers", {}).get("sensing")
+        sensing = ctx.layer("sensing")
         last = getattr(sensing, "last_objects", {}) or {}
         entity = f"veh:{self.veh_id}"
         for sensor in self.scene.sensors:
@@ -1370,7 +1370,7 @@ class CampaignA10(AttackInstance):
         if not self.started or self.finished:
             return
         self._lock_sensor(ctx)
-        core = ctx.extras.get("layers", {}).get("core")
+        core = ctx.layer("core")
         if core is not None and self._pacer.due(ctx.t, max_burst=1):
             for _ in range(self.signal_n):
                 core.amf.start_registration(
@@ -1378,18 +1378,18 @@ class CampaignA10(AttackInstance):
                 self._seq += 1
         if self._audit_used < 2 and ctx.t >= self.t0 + self.spec.duration * 0.6:
             self._audit_used += 1
-            platform = ctx.extras.get("layers", {}).get("platform")
+            platform = ctx.layer("platform")
             if platform is not None:
                 platform.audit.append(ctx, actor="attacker:A10", action="probe",
                                       resource="audit", result="accept")
                 platform.audit.suppress(self.audit_n)
-            control = ctx.extras.get("layers", {}).get("control")
+            control = ctx.layer("control")
             if control is not None:
                 control.inject_brake(ctx, self.veh_id, decel=self.brake_decel, duration=0.8)
 
     def stop(self, ctx) -> None:
-        core = ctx.extras.get("layers", {}).get("core")
-        platform = ctx.extras.get("layers", {}).get("platform")
+        core = ctx.layer("core")
+        platform = ctx.layer("platform")
         if core is not None:
             core.amf.set_hold(0.0)
         if platform is not None:

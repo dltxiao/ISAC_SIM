@@ -156,7 +156,7 @@ class StorageService:
             include_batches="batch" in policy["scope"],
             all_=policy["all"],
             protect=list(protect),
-            # Web 端知道当前会话（MANAGER.active_run_dir）；不再用 web.pid
+            # Web 端知道当前会话（app.state.sessions.active_run_dir）；不再用 web.pid
             # 兜底保护最新目录，否则“清空”总会莫名留下一个。
             protect_active=False,
         )

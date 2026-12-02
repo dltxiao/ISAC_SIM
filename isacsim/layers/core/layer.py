@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import threading
 from collections import deque
 
 from ...config import SceneCfg
@@ -23,6 +24,8 @@ class CoreLayer:
     def __init__(self, scene: SceneCfg) -> None:
         self.scene = scene
         self.cfg = scene.core
+        # 读侧契约：tick 与 snapshot 互斥；Web 线程可直接读层快照。
+        self.lock = threading.RLock()
         self.factory = SpanFactory()
         self.bus = CoreBus()
         self.udm = UDM(scene, self.factory)
@@ -50,12 +53,16 @@ class CoreLayer:
     def tick(self, ctx) -> None:
         if not self.cfg.enabled or self._closed:
             return
+        with self.lock:
+            self._tick_locked(ctx)
+
+    def _tick_locked(self, ctx) -> None:
         self._t = float(ctx.t)
         for nf in self.nfs.values():
             nf.tick(ctx)                    # 排空服务能力、更新过载指示
         self._sample_errors(self._t)
         self.bus.dispatch(ctx.t, self.nfs, ctx)
-        uu = ctx.extras.get("layers", {}).get("uu")
+        uu = ctx.layer("uu")
         attached = dict(getattr(uu, "attached", {}) or {})
         for ue_id, gnb_id in sorted(attached.items()):
             old = self._known.get(ue_id)
@@ -131,6 +138,10 @@ class CoreLayer:
 
     # ------------------------------------------------------------------
     def snapshot(self) -> dict:
+        with self.lock:
+            return self._snapshot_locked()
+
+    def _snapshot_locked(self) -> dict:
         enabled = self.cfg.enabled
         amf = self.amf.snapshot()
         smf = self.smf.snapshot()

@@ -24,7 +24,7 @@ class AMF(NetworkFunction):
     # ------------------------------------------------------------------
     def tick(self, ctx) -> None:
         super().tick(ctx)
-        attached = getattr(ctx.extras.get("layers", {}).get("uu"), "attached", {}) or {}
+        attached = getattr(ctx.layer("uu"), "attached", {}) or {}
         for ue_id, (gnb_id, due) in list(self._pending.items()):
             if ue_id not in attached:
                 self._pending.pop(ue_id, None)     # UE 已离开，不再重试

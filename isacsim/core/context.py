@@ -63,6 +63,10 @@ class SimContext:
     def ts_ns(self, t: float | None = None) -> int:
         return T0_NS + int(round((self.t if t is None else t) * 1e9))
 
+    def layer(self, name: str) -> Any:
+        """按名字取同 tick 的层实例（替代 62 处裸 `extras["layers"]` 取值）。"""
+        return self.extras.get("layers", {}).get(name)
+
     def emit(self, stream: str, source: str, entity: str,
              payload: dict[str, Any], *, t: float | None = None,
              span: SpanContext | None = None) -> dict[str, Any] | None:

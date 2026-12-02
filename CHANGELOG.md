@@ -1,5 +1,356 @@
 # 更新记录
 
+## 未发布（2026-12-01，评审 wave 0）
+
+按 [前后端评审汇总与统一意见](docs/17-前后端评审汇总与统一意见-2026-12-01.md) §8 的处置实施止血批次。
+
+### 修复
+
+- **读路径并发**：`Simulation` 改为快照双缓冲（tick 末尾/暂停边界发布），`CoreLayer`/`PlatformLayer`
+  的 `tick` 与 `snapshot` 加读锁；`backend_probe.py --case race --attempts 5` 从 3/3 降到 0/5 复现；
+- **前端布局**：删除互相覆盖的 1320 断点，顶栏单行化 + 三档降级；≤1099 时时长/倍速收进“参数”弹层；
+  1600–900 顶栏 61–63 px、无横向溢出、标题不裁切；追踪页 1366/1280 顶栏由 112 px 降到 59 px；
+- **核心网视图**：未启动/已停止时切“核心网”仍绘制拓扑（原为空白画布），提示层不再叠字；
+- **空闲推送**：`/api/stream` 增加内容签名抑制，无变化只发 5 s 心跳；空闲 SSE 由 ≈187 KiB/s 降到 ≈1.4 B/s；
+- **SSE 错误可见**：新增 `event: error`（`stale`）/`event: recover` 与 3 s 过期看门狗，修复“后端读错误、
+  前端仍显示已连接且面板静默停更”；`RunStats.stream_errors` 计数；
+- **低空面板**：tab 隐藏时跳过渲染（隐藏图表重设 13.2 次/s → 0）；
+- **事件日志清屏**：记录 `logClearedAt`，清屏后不再被快照回灌；
+- **gzip**：启用 `GZipMiddleware`（静态资源与 JSON；Starlette 默认排除 SSE）；
+- **文档口径**：`docs/05` 标注倍速实际上限、`docs/01` 修正“同种子逐字节一致”的表述。
+
+### 测试
+
+- 新增 `tests/test_concurrency.py`、`tests/test_sse.py`，`pytest -q` 203 项全绿；
+- 新增 `scripts/ui_layout_smoke.py`（布局/核心网/清屏回归），与 `scripts/ui_smoke.py` 均通过。
+
+
+### wave 1（通道与体验，2026-12-01）
+
+- **追踪页增量协议**：`/api/trace/stream` 改为 targets 按版本、frames 按 `frames_rev`/`changed_ids`、
+  events 按 `after_seq` 增量下发；`run_id` 变化自动重同步；大帧（≥1.2 KiB，如车辆/会话/流表/传感对象）
+  降到 2 Hz，状态/汇总/事件保持 10 Hz；客户端本地物化后复用原渲染。A5 风暴下实测 **13.2 KiB/s**
+  （原 ≈755 KiB/s）。
+- **SSE gzip**：新增 `SSEGZipMiddleware` 逐帧 `Z_SYNC_FLUSH`（Starlette 默认排除 SSE）；
+  主页面稳定态 **22.8 KiB/s**（原 ≈187 KiB/s）。
+- **实际倍率**：前端每 2 s 采样 `Δsim/Δt`，显示 `8.0× / 2.9×`，不再只显示标称值。
+- **数据契约 v3**：`schemas/record.v3.json` / `truth.v3.json`，stream 增加 `uav/utm/logi/state`、
+  entity 增加 `uav/isac/dn`、campaign 增加 U1–U6；`SCHEMA_VERSION` 升为 `isacsim.record/3`；
+  新增 `tests/test_contracts.py` 双场景逐条校验。
+- **可访问性**：`:focus-visible`、`prefers-reduced-motion`、tab ARIA、`#map role=img`、`aria-live`、
+  两处低对比度灰蓝提亮。
+- **执行器可观测**：`RunStats.actuator_errors` 与限频备注；`slow_down/set_speed/remove_vehicle`
+  失败不再静默；`stop()` 清理链逐步 `try`，不再因单个 close 失败跳过 manifest。
+
+测试：`pytest -q` 211 项全绿。
+
+### wave 1 收尾：差量渲染与低空视图（2026-12-01）
+
+- **表格差量渲染**：车辆表/流表按 key 复用行、文本仅在变化时写入；车辆表 DOM 变更
+  82.6/s → 27/s，流表 165/s → 51/s；统计面板 2 Hz 节流，切回标签立即刷新；
+- **签名抑制**：核心网/平台汇总、防御动作、链级输出无变化不重建；
+- **低空视图**：时序图图例移到绘图区上方，核心网图例移到左上，图层条不再遮挡；
+  低空实体表改为 7 列（阶段/高度/电量/C2·RID）；
+- **历史瘦身**：仅低空记录回放历史（120 s 窗口 + 瘦快照），车联网不再白存 40 MiB；
+  实体表截断显示“仅显示前 80 / N”，行点击有选中态。
+
+测试：`pytest -q` 212 项全绿。
+
+### wave 2 进行中：会话注入与配置反射（2026-12-01）
+
+- **SessionManager 实例化**：删除模块级 `MANAGER`，改由 `create_app(out_root=...)` 创建并挂到
+  `app.state.sessions`；运行目录、marker、runs/下载/清理保护全部跟随 `out_root`，同进程可建多个 app；
+  新增 `tests/test_session_isolation.py`。
+- **配置装载反射化**：`_dc` 递归支持嵌套 dataclass / `list[dataclass]` / Optional，删除 3 个手写
+  `_from_dict` 与重复的传感器校验；新增配置字段只需改 dataclass。
+
+测试：`pytest -q` 214 项全绿。
+
+### wave 2 进行中：Layer 流水线（2026-12-01）
+
+- 新增 `Layer` Protocol 与 `LayerSlot`；`Simulation._build_layer_slots()` 集中声明层序与
+  `core/platform` trace 边界，`step_once` 不再维护 17 个 `if layer is not None`；
+- 新增 `SimContext.layer(name)`，迁移 53 处裸 `ctx.extras["layers"][...]` 取值，
+  删除 edge 层的兼容补丁；
+- 新增 `tests/test_layer_pipeline.py`（顺序/边界/每层一次/edge 开关）。
+
+测试：`pytest -q` 217 项全绿。
+
+### wave 2 进行中：Trace 存储原语与本地门禁（2026-12-01）
+
+- 新增 `isacsim/trace/store.py`：`TargetStore`/`FrameStore`/`EventRing`，把 targets/frames 的
+  版本与增量选择从 `TraceService` 拆出；`incremental_state` 改用 `frames.changed()`；
+- 新增 `tests/test_trace_store.py`；
+- `pyproject.toml` 增加 ruff 配置，新增 `scripts/dev_check.py`
+  （Python 编译 / JS 语法 / schema JSON / 可选 ruff 与 pytest）。
+
+测试：`pytest -q` 220 项全绿。
+
+### wave 2 进行中：前端共享模块（2026-12-01）
+
+- 新增 `static/core/{format,status,campaigns}.js`，主页面/追踪页共用格式化、状态文案与攻击剧本名；
+- 两页改为 ES Module 入口，删除重复的 `CAMPAIGN_NAMES`、`CAMPAIGN_COLORS` 与本地格式化函数；
+- 字节显示统一为 MiB；`scripts/dev_check.py` 覆盖 `core/` 子目录 JS。
+
+测试：`pytest -q` 与两个 UI 冒烟脚本均通过。
+
+### wave 2 进行中：TraceService 拆分（2026-12-01）
+
+- `TraceService` 从 1,625 行降到 <500 行：抽出 `trace/common.py`（常量/工具）、
+  `trace/projectors/iov.py`、`trace/projectors/lowalt.py`、`trace/stepper.py`，
+  以 mixin 组合保持原方法与 `isacsim.trace/1` 契约不变；
+- 新增 `tests/test_trace_structure.py`；
+- trace/lowalt/攻击剧本/增量/契约测试全部通过。
+
+测试：`pytest -q` 223 项全绿。
+
+### wave 2 进行中：前端面板拆分（2026-12-01）
+
+- 抽出 `static/panels/{stats,infra,attacks,logs}.js` 与 `core/dom.js`（setText/patchRows）；
+- `app.js` 改从面板模块导入，切标签立即刷新，日志去重/清屏状态归 logs 模块；
+- 新增 `tests/test_ui_assets.py` 面板结构断言。
+
+测试：`pytest -q` 与两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：实体面板与 CI 骨架（2026-12-01）
+
+- 新增 `static/panels/entities.js`（表格/汇总/选中态/截断提示），选中动作由调用方注入；
+  `app.js` 仅保留薄封装；
+- 新增 `.github/workflows/ci.yml`（本地门禁 + 无 SUMO 静态测试子集）。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：低空面板拆分（2026-12-01）
+
+- 新增 `static/panels/lowalt.js`（UAV 详情 / UTM 计划 / 时序图），选中态与 history/replay
+  通过 ctx 注入；`app.js` 保留 `lowaltContext()` 薄封装；
+- 低空行点击、画布点选、回放、resize 均复测通过。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页面板拆分（2026-12-01）
+
+- 新增 `static/trace/panels.js`（步骤横幅 / 事件列表 / 时间轴），`trace.js` 1002 → 884 行；
+- 事件委托保留在主文件，拆分后复测时间轴、事件点击、阶段条折叠、核心网卡片均正常。
+
+测试：`pytest -q` 224 项全绿。
+
+### wave 2 进行中：map/core-overlay 拆分（2026-12-01）
+
+- 新增 `static/map/core-overlay.js`（核心网拓扑纯绘制，上下文注入），`app.js` 1527 → 1354 行；
+- 兼容包装保持原调用点不变；核心网叠加/核心网视图/拾取复测通过。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：map/scene 拆分（2026-12-01）
+
+- 新增 `static/map/scene.js`（车道/传感器/车辆/幽灵/选中圈纯绘制），`app.js` 1354 → 1211 行；
+- 保留同名包装，`draw()` 调用点不变；补回遗漏的 `drawVehicles` 导出后 UI 冒烟通过。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：map/lowalt 与 picking 拆分（2026-12-01）
+
+- 新增 `static/map/lowalt.js`（2.5D 空域绘制）与 `static/map/picking.js`（纯函数拾取）；
+- 指针监听器保留在主文件；修复核心网悬停 tooltip 的 `healthOf/statusColor` 导入；
+- `app.js` 1211 → 981 行。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：清理弹窗拆分（2026-12-01）
+
+- 新增 `static/panels/cleanup.js`（策略/预览/进度/确认全量迁出），`initCleanup({api,onChange})`
+  注入依赖；`app.js` 981 → 768 行；
+- 实测清理预览 150 项 / 2.1 GiB，弹窗交互正常。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：回放拆分（2026-12-01）
+
+- 新增 `static/core/history.js`（回放历史/瘦快照）与 `static/panels/replay.js`
+  （回放条、拖动、播放、回到实时），依赖注入；
+- `app.js` 降至 693 行；开始/暂停/停止/倍速/图层/注入/回放全量复测通过。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：SSE 客户端拆分（2026-12-01）
+
+- 新增 `static/core/sse.js`（EventSource/错误恢复/过期看门狗），`app.js` 693 → 677 行；
+- 主页面连接、运行、停止复测通过。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：场景配置拆分（2026-12-01）
+
+- 新增 `static/app/scene-config.js`，`app.js` 677 → 627 行；
+- 双场景标题/tab/攻击组/视图标签实测正确。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页卡片拆分（2026-12-01）
+
+- 新增 `static/trace/cards.js`（卡片/表格/子标签/标签栏），`trace.js` 884 → 619 行；
+- 总览/感知/核心网/平台标签与搜索过滤实测通过。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页阶段条拆分（2026-12-02）
+
+- 新增 `static/trace/stage.js`（阶段条/证据定位/折叠），`trace.js` 619 → 524 行；
+- 修复拆分时遗漏的 `getState()` 调用；A1 阶段条实测 6 阶段 / 3 证据（展开 6）正常。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：顶栏拆分（2026-12-02）
+
+- 新增 `static/app/header.js`（状态/指标/倍速/图例/按钮/提示层），`app.js` 627 → 545 行；
+- 运行态/空闲/核心网视图实测通过。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页顶栏/watch 树拆分（2026-12-02）
+
+- 新增 `static/trace/watch.js`（顶栏 + watch 树），`trace.js` 524 → 476 行；
+- 搜索过滤、选中定位、阶段条复测通过。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：启动编排拆分（2026-12-02）
+
+- 新增 `static/app/boot.js`（尺寸/场景/硬件/SSE/参数/首帧），`app.js` 545 → 512 行；
+- 参数弹层与启动流程复测通过。
+
+测试：`pytest -q` 224 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 3 先行：运行产物元数据缓存（2026-12-02）
+
+- `runs()` 优先读 `run_meta.json`，缺失时扫描回填；`stop()` 写最终元数据；
+- 新增 `tests/test_runs_meta.py`；测试 224 → 225。
+
+测试：`pytest -q` 225 项全绿。
+
+### wave 2 进行中：追踪页控制拆分（2026-12-02）
+
+- 新增 `static/trace/controls.js`（开始/停止/暂停/继续/注入/单步），`trace.js` 476 → 395 行；
+- 修复拆分引入的 `state/stepBusy/watchView/refresh` 闭包泄漏，控制链路全量复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页事件详情拆分（2026-12-02）
+
+- 新增 `static/trace/detail.js`（事件选中/详情/委托），`trace.js` 395 → 361 行；
+- 事件点击与选中态复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页 SSE 拆分（2026-12-02）
+
+- 新增 `static/trace/connect.js`（增量 SSE/物化/看门狗），`trace.js` 361 → 304 行；
+- 修复拆分后内层连接函数未调用的问题，追踪页实时刷新复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：画布视图编排拆分（2026-12-02）
+
+- 新增 `static/map/view.js`（尺寸/变换/绘制编排/叠加分支），`app.js` 512 → 401 行；
+- 双场景绘制、核心网视图/悬停、低空拾取复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页目标定位拆分（2026-12-02）
+
+- 新增 `static/trace/focus.js`（定位/闪烁/target 归一），`trace.js` 304 → 250 行；
+- 恢复被误切的监听器/控制初始化，追踪页全链路复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：画布指针交互拆分（2026-12-02）
+
+- 新增 `static/map/pointer.js`（悬停提示/拾取），`app.js` 进一步瘦身；
+- 修复 `syncViewSwitch` 遗留的 `coreHover` 引用，双场景悬停/点击复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页合帧调度拆分（2026-12-02）
+
+- 新增 `static/trace/render.js`（合帧/去重），`trace.js` 250 → 226 行；
+- 修复 `schedule` 注入遗漏，追踪页实时刷新/单步复测通过。
+- CI 增加 `full` job（SUMO + 全量 pytest + dev_check），保留无 SUMO 的 `static` 快速子集。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页场景绑定拆分（2026-12-02）
+
+- 新增 `static/trace/scene.js`，`trace.js` 226 → 208 行；
+- 双场景攻击组/默认类型实测正确。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：视图切换与标签页拆分（2026-12-02）
+
+- 新增 `static/app/tabs.js`（视图切换/标签页/ARIA），`app.js` 321 → 287 行；
+- 六标签切换、核心网/低空页复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：主页面快照状态拆分（2026-12-02）
+
+- 新增 `static/app/state.js`（ingest/applyState），`app.js` 287 → 265 行；
+- 修复 `currentRun` 注入遗漏，运行/停止复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：主页面控制拆分（2026-12-02）
+
+- 新增 `static/app/controls.js`（开始/暂停/停止/倍速/注入），`app.js` 265 → 217 行；
+- 控制链路与攻击注入复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：运行产物/存储展示拆分（2026-12-02）
+
+- 新增 `static/app/runs.js`（存储占用/运行产物列表），`app.js` 217 → 约 190 行；
+- 修复被误删的 `btnClearLog` 处理器，清屏复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：追踪页 API/toast 拆分（2026-12-02）
+
+- 新增 `static/trace/api.js`，`trace.js` 208 → 179 行；
+- 修复拆分误带的 `summaryOf/cardSelector/sceneView`，追踪页复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：参与实体/低空上下文拆分（2026-12-02）
+
+- 新增 `static/app/entities.js`，`app.js` 191 → 188 行；
+- 修复对象字面量语法错误，实体表点选复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2 进行中：主页面 API 客户端拆分（2026-12-02）
+
+- 新增 `static/app/api.js`，`app.js` 188 → 173 行；
+- 启动/连接/运行复测通过。
+
+测试：`pytest -q` 225 项全绿；两个 UI 冒烟脚本通过。
+
+### wave 2：投影纯函数（U10 部分，2026-12-02）
+
+- `_diff_rows/_diff_struct` 纯函数契约测试（输入不变、0.2 阈值、None 旧值）；
+- 测试 225 → 227；完整 projector 纯函数化留作后续。
+
+测试：`pytest -q` 227 项全绿。
+
+### 实施收尾（2026-12-02）
+
+- wave 0/1/2 主要项完成：并发锁与快照、增量 trace、契约 v3、前端模块化
+  （app.js 1750→173、trace.js 1002→179、TraceService 1625→489）、CI full job；
+- 运行产物元数据缓存；diff 层纯函数契约测试；
+- 明确暂缓：仿真独立进程、projector 全量纯函数化。
+
+测试：`pytest -q` 227 项全绿；race 0/3；两个 UI 冒烟脚本通过。
+
 ## 0.5.0（双场景独立控制台，2026-11-30）
 
 ### 变更

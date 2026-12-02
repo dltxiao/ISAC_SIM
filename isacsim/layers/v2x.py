@@ -101,7 +101,7 @@ class V2XLayer:
         之前 A6 用一条伪造的 `lost=true` CPM 冒充“QoS 抢占导致丢包”，
         这里改成由 SMF 的 QoS 状态派生的接收记录，攻击者不再自报后果。
         """
-        core = extras.get("layers", {}).get("core")
+        core = ctx.layer("core")
         smf = getattr(core, "smf", None)
         sessions = getattr(smf, "sessions", None) or {}
         for vid in sorted(sessions):
@@ -131,7 +131,7 @@ class V2XLayer:
         """把平台需要消费的消息放入本步 outbox；平台关闭时不累积。"""
         if payload is None:
             return
-        if ctx.extras.get("layers", {}).get("platform") is None:
+        if ctx.layer("platform") is None:
             return
         ctx.extras.setdefault("v2x_outbox", []).append({
             "stream": stream, "payload": payload, "t": ctx.t,
@@ -228,7 +228,7 @@ class V2XLayer:
                 self._deliver_cpm(ctx, sensor, objs, extras)
 
         # DENM：由控制层写入的制动事件（持久化，含上一 tick）
-        control = extras.get("layers", {}).get("control")
+        control = ctx.layer("control")
         # 只消费最近 1 s 内的制动：recent_brakes 是持久 deque，不过期会让旧制动
         # 每 2 s 被重新发成 DENM（攻击结束后还有“余波”）。
         events = [b for b in (getattr(control, "recent_brakes", None) or [])

@@ -39,8 +39,8 @@ class UavLayer:
     # ------------------------------------------------------------------
     def tick(self, ctx) -> None:
         airspace = ctx.extras.get("airspace")
-        nav = ctx.extras.get("layers", {}).get("uav_nav")
-        uu = ctx.extras.get("layers", {}).get("uu")
+        nav = ctx.layer("uav_nav")
+        uu = ctx.layer("uu")
         if airspace is None or nav is None:
             return
         for uav_id in sorted(ctx.uavs):
@@ -166,7 +166,7 @@ class UavLayer:
             self.last_rid[uav_id] = out
 
     def _emit_mission(self, ctx, uav_id: str, uav, airspace) -> None:
-        logistics = ctx.extras.get("layers", {}).get("logistics")
+        logistics = ctx.layer("logistics")
         order = None
         if logistics is not None:
             order = next((o for o in logistics.orders.values()
@@ -270,7 +270,7 @@ class UavLayer:
                 cmd = UavCommand.from_dict(raw)
                 status = nav.verifier.verify(cmd, ctx)
                 if status == "pass":
-                    utm = ctx.extras.get("layers", {}).get("utm")
+                    utm = ctx.layer("utm")
                     if utm is not None:
                         ok, reason = utm.check_command(cmd, ctx)
                         if not ok:

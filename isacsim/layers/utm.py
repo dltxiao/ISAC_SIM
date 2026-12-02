@@ -88,8 +88,8 @@ class UtmLayer:
                 self._geofence_state.pop(key, None)
                 self._emit_geofence(ctx, uav, None, "exit", plan)
 
-        uav_layer = ctx.extras.get("layers", {}).get("uav")
-        lsa = ctx.extras.get("layers", {}).get("lowalt_sensing")
+        uav_layer = ctx.layer("uav")
+        lsa = ctx.layer("lowalt_sensing")
         if uav_layer is not None and lsa is not None:
             for uav_id, uav in ctx.uavs.items():
                 track = lsa.last_tracks.get(f"uav:{uav_id}")

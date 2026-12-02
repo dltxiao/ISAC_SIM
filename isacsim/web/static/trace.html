@@ -95,8 +95,8 @@
       <div class="step-sub muted">注入攻击后，点“下一步”在检查点暂停。</div>
     </div>
     <section id="stageBar" class="stage-bar" hidden></section>
-    <div id="cardTabs" class="card-tabs"></div>
-    <div id="cards" class="cards">
+    <div id="cardTabs" class="card-tabs" role="tablist" aria-label="目标分组"></div>
+    <div id="cards" class="cards" aria-live="polite">
       <p class="muted">等待仿真数据…</p>
     </div>
   </section>
@@ -126,11 +126,11 @@
     <span>空格：下一步</span>
     <span>F：冻结/继续</span>
     <span>点击行查看原始 JSON</span>
-    <span id="connInfo">连接中…</span>
+    <span id="connInfo" aria-live="polite">连接中…</span>
   </div>
 </footer>
 
 <div id="toast" class="toast"></div>
-<script src="/static/trace.js"></script>
+<script type="module" src="/static/trace.js"></script>
 </body>
 </html>

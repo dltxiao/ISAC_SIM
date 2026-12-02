@@ -1,6 +1,8 @@
 """PlatformLayer：API 网关/IAM/订阅/Ingest/云控/审计的语义平台。"""
 from __future__ import annotations
 
+import threading
+
 from collections import deque
 
 from ...config import SceneCfg
@@ -15,6 +17,8 @@ from .subscription import SubscriptionManager
 
 class PlatformLayer:
     def __init__(self, scene: SceneCfg) -> None:
+        # 读侧契约：tick 与 snapshot 互斥；Web 线程可直接读层快照。
+        self.lock = threading.RLock()
         self.scene = scene
         self.cfg = scene.platform
         self.iam = IAM()
@@ -56,6 +60,10 @@ class PlatformLayer:
         self._bootstrapped = True
 
     def tick(self, ctx) -> None:
+        with self.lock:
+            self._tick_locked(ctx)
+
+    def _tick_locked(self, ctx) -> None:
         if not self.cfg.enabled or self._closed:
             return
         if not self._bootstrapped:
@@ -63,7 +71,7 @@ class PlatformLayer:
         events = ctx.extras.pop("v2x_outbox", [])
         # 来源不再写死：N6 路由被改向后，平台收到的真实消息也会带异常 provenance
         # （A7 的“流量劫持”由此变成对真实数据的可观测后果，而不是一条伪造记录）。
-        core = ctx.extras.get("layers", {}).get("core")
+        core = ctx.layer("core")
         upf = getattr(core, "upf", None)
         provenance = getattr(upf, "route_override", None) or "dn:DN-01"
         for event in events:
@@ -139,6 +147,10 @@ class PlatformLayer:
         return {k: len(q) for k, q in self._anom_win.items() if q}
 
     def snapshot(self) -> dict:
+        with self.lock:
+            return self._snapshot_locked()
+
+    def _snapshot_locked(self) -> dict:
         elapsed = max(self._last_t, 1.0)
         ingest = self.ingest.snapshot()
         iam = self.iam.snapshot()

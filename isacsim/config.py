@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field, fields
+import types
+from dataclasses import dataclass, field, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 import yaml
 
@@ -506,14 +507,6 @@ class SceneCfg:
             raise ConfigError("isac 传感器数量不能超过 4")
 
 
-def _sensor_from_dict(d: dict[str, Any]) -> SensorCfg:
-    known = {f for f in SensorCfg.__dataclass_fields__}
-    unknown = set(d) - known
-    if unknown:
-        raise ConfigError(f"传感器配置含未知字段：{sorted(unknown)}")
-    return SensorCfg(**d)
-
-
 def load_scene(path: str | Path) -> SceneCfg:
     p = Path(path)
     if not p.exists():
@@ -522,16 +515,43 @@ def load_scene(path: str | Path) -> SceneCfg:
     return scene_from_dict(raw)
 
 
+def _coerce(value: Any, tp: Any, where: str) -> Any:
+    """按 dataclass 类型注解递归构造：嵌套 dataclass / list[dataclass] / Optional。"""
+    if value is None:
+        return None
+    origin = get_origin(tp)
+    args = get_args(tp)
+    if origin in (Union, types.UnionType):
+        inner = [a for a in args if a is not type(None)]
+        if len(inner) == 1:
+            return _coerce(value, inner[0], where)
+        return value
+    if is_dataclass(tp):
+        return _dc(tp, value, where)
+    if origin in (list, tuple) and args:
+        inner = args[0]
+        if is_dataclass(inner):
+            return _list_dc(inner, value, where)
+        return [_coerce(v, inner, f"{where}[{i}]") for i, v in enumerate(value or [])]
+    if tp in (int, float, str, bool):
+        try:
+            return tp(value)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"{where} 类型应为 {tp.__name__}") from exc
+    return value
+
+
 def _dc(cls, raw: dict[str, Any] | None, where: str):
     if raw is None:
         return cls()
     if not isinstance(raw, dict):
         raise ConfigError(f"{where} 必须是对象")
-    known = {f.name for f in fields(cls)}
-    unknown = set(raw) - known
+    hints = get_type_hints(cls)
+    unknown = set(raw) - set(hints)
     if unknown:
         raise ConfigError(f"{where} 含未知字段：{sorted(unknown)}")
-    return cls(**raw)
+    kwargs = {k: _coerce(v, hints[k], f"{where}.{k}") for k, v in raw.items()}
+    return cls(**kwargs)
 
 
 def _list_dc(cls, rows: list[dict[str, Any]] | None, where: str):
@@ -539,81 +559,19 @@ def _list_dc(cls, rows: list[dict[str, Any]] | None, where: str):
 
 
 def _world_from_dict(raw: dict[str, Any] | None) -> WorldCfg:
-    raw = raw or {}
-    if not isinstance(raw, dict):
-        raise ConfigError("world 必须是对象")
-    unknown = set(raw) - {"sumo"}
-    if unknown:
-        raise ConfigError(f"world 含未知字段：{sorted(unknown)}")
-    return WorldCfg(sumo=_dc(SumoCfg, raw.get("sumo"), "world.sumo"))
+    return _dc(WorldCfg, raw, "world")
 
 
 def _airspace_from_dict(raw: dict[str, Any] | None) -> AirspaceCfg | None:
-    if raw is None:
-        return None
-    if not isinstance(raw, dict):
-        raise ConfigError("airspace 必须是对象")
-    known = {"bounds", "z_datum", "weather", "buildings", "docks", "corridors",
-             "delivery_points", "geofences", "intruders"}
-    unknown = set(raw) - known
-    if unknown:
-        raise ConfigError(f"airspace 含未知字段：{sorted(unknown)}")
-    return AirspaceCfg(
-        bounds=_dc(BoundsCfg, raw.get("bounds"), "airspace.bounds"),
-        z_datum=raw.get("z_datum", "ground"),
-        weather=_dc(WeatherCfg, raw.get("weather"), "airspace.weather"),
-        buildings=_list_dc(BuildingCfg, raw.get("buildings"), "airspace.buildings"),
-        docks=_list_dc(DockCfg, raw.get("docks"), "airspace.docks"),
-        corridors=_list_dc(CorridorCfg, raw.get("corridors"), "airspace.corridors"),
-        delivery_points=_list_dc(DeliveryPointCfg, raw.get("delivery_points"),
-                                 "airspace.delivery_points"),
-        geofences=_list_dc(GeofenceCfg, raw.get("geofences"), "airspace.geofences"),
-        intruders=_list_dc(IntruderCfg, raw.get("intruders"), "airspace.intruders"),
-    )
+    return None if raw is None else _dc(AirspaceCfg, raw, "airspace")
 
 
 def _uavs_from_dict(raw: dict[str, Any] | None) -> UavFleetCfg | None:
-    if raw is None:
-        return None
-    if not isinstance(raw, dict):
-        raise ConfigError("uavs 必须是对象")
-    known = {"max", "types", "fleet", "missions", "initial"}
-    unknown = set(raw) - known
-    if unknown:
-        raise ConfigError(f"uavs 含未知字段：{sorted(unknown)}")
-    return UavFleetCfg(
-        max=int(raw.get("max", 8)),
-        types=_list_dc(UavTypeCfg, raw.get("types"), "uavs.types"),
-        fleet=_list_dc(FleetItemCfg, raw.get("fleet"), "uavs.fleet"),
-        missions=_list_dc(MissionCfg, raw.get("missions"), "uavs.missions"),
-        initial=raw.get("initial", "parked"),
-    )
+    return None if raw is None else _dc(UavFleetCfg, raw, "uavs")
 
 
 def scene_from_dict(raw: dict[str, Any]) -> SceneCfg:
-    data = dict(raw)
-    sensors = [_sensor_from_dict(s) for s in data.pop("sensors", [])]
-    vehicles = (_dc(VehicleCfg, data.pop("vehicles"), "vehicles")
-                if isinstance(data.get("vehicles"), dict) else VehicleCfg())
-    streams = (_dc(StreamCfg, data.pop("streams"), "streams")
-               if isinstance(data.get("streams"), dict) else StreamCfg())
-    core = (_dc(CoreCfg, data.pop("core"), "core")
-            if isinstance(data.get("core"), dict) else CoreCfg())
-    platform = (_dc(PlatformCfg, data.pop("platform"), "platform")
-                if isinstance(data.get("platform"), dict) else PlatformCfg())
-    world = _world_from_dict(data.pop("world", None))
-    airspace = _airspace_from_dict(data.pop("airspace", None))
-    uavs = _uavs_from_dict(data.pop("uavs", None))
-    state = _dc(StateCfg, data.pop("state", None), "state")
-    chain = _dc(ChainCfg, data.pop("chain", None), "chain")
-    defense = _dc(DefenseCfg, data.pop("defense", None), "defense")
-    known = {f for f in SceneCfg.__dataclass_fields__}
-    unknown = set(data) - known
-    if unknown:
-        raise ConfigError(f"场景配置含未知字段：{sorted(unknown)}")
-    cfg = SceneCfg(sensors=sensors, vehicles=vehicles, streams=streams,
-                   core=core, platform=platform, world=world, airspace=airspace,
-                   uavs=uavs, state=state, chain=chain, defense=defense, **data)
+    cfg = _dc(SceneCfg, raw, "scene")
     cfg.validate()
     return cfg
 

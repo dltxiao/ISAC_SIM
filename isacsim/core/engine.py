@@ -1,6 +1,7 @@
 """仿真主循环：SUMO + 各层 + 攻击调度 + 真值 + 统计。"""
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
@@ -11,6 +12,7 @@ from typing import Any
 from ..config import ROOT, SceneCfg
 from ..truth.model import TruthStore
 from .context import HookBus, SimContext
+from .layer_protocol import LayerSlot
 from .preflight import estimate_scene
 from .records import NullSink, Record, make_sink
 from .stats import RunStats
@@ -60,6 +62,9 @@ class Simulation:
         self._started_wall = 0.0
         self._net_json: dict[str, Any] | None = None
         self.last_ctx = None
+        # 读路径契约：仿真线程在 tick 末尾发布一份自包含快照，Web 线程只读它。
+        # 这样读侧不再迭代正在被写入的 deque/dict（见 docs/17 §U1）。
+        self._snap: dict[str, Any] | None = None
         # 跨 tick 的低空队列/隔离状态：UTM/防御在 UavLayer 之后写入，必须保留到
         # 下一 tick 才不会被新建的 SimContext 丢掉。
         self._lowalt_extras: dict[str, Any] = {}
@@ -119,7 +124,37 @@ class Simulation:
             from ..trace.service import TraceService
             self.trace = TraceService(self)
 
+        # 层序/边界集中声明；step_once 只按槽位顺序执行（docs/17 §U11）
+        self._layer_slots = self._build_layer_slots()
+
+        # 先发布一份初始快照：Web 线程在 run() 启动窗口内也能读到完整结构，
+        # 不会与 SUMO/层初始化并发构建（start() 会再发布一次）。
+        self._snap = self._build_snapshot()
+
     # ------------------------------------------------------------------
+    def _build_layer_slots(self) -> tuple[LayerSlot, ...]:
+        """层序与 trace 边界的唯一声明处；None 表示该场景不启用这一层。"""
+        ordered = (
+            LayerSlot("sensing", self.sensing),
+            LayerSlot("lowalt_sensing", self.lowalt_sensing),
+            LayerSlot("v2x", self.v2x),
+            LayerSlot("uu", self.uu),
+            LayerSlot("uav", self.uav),
+            LayerSlot("core", self.core, "core"),
+            LayerSlot("auth", self.auth),
+            LayerSlot("utm", self.utm),
+            LayerSlot("logistics", self.logistics),
+            LayerSlot("platform", self.platform, "platform"),
+            LayerSlot("control", self.control),
+            LayerSlot("uav_nav", self.uav_nav),
+            LayerSlot("state", self.state_layer),
+            LayerSlot("chain", self.chain_layer),
+            LayerSlot("defense", self.defense_layer),
+            LayerSlot("task", self.task),
+            LayerSlot("edge", self.edge if self.scene.streams.graph else None),
+        )
+        return tuple(slot for slot in ordered if slot.layer is not None)
+
     def start(self) -> None:
         if self.state in ("running", "paused"):
             return
@@ -135,7 +170,8 @@ class Simulation:
             if not route.exists():
                 raise FileNotFoundError(f"路径文件不存在：{route}")
             self.sumo = SumoBackend(net, route, seed=self.scene.seed, step_s=self.scene.step_s,
-                                    log_dir=(self.out_dir / "log") if self.out_dir else None)
+                                    log_dir=(self.out_dir / "log") if self.out_dir else None,
+                                    stats=self.stats)
             self.sumo.start()
             self._net_json = self.sumo.net_json()
             tls_ids = [t["id"] for t in self._net_json.get("traffic_lights", [])]
@@ -161,6 +197,12 @@ class Simulation:
                 (self.out_dir / "airspace.json").write_text(
                     json.dumps(self.airspace.airspace_json(), ensure_ascii=False, indent=2),
                     encoding="utf-8")
+        self._publish_snapshot()
+
+    # ------------------------------------------------------------------
+    def _publish_snapshot(self) -> None:
+        """由仿真线程在安全点调用：构建并整体替换只读快照。"""
+        self._snap = self._build_snapshot()
 
     # ------------------------------------------------------------------
     def step_once(self) -> bool:
@@ -187,60 +229,26 @@ class Simulation:
             truth=self.truth, detector=self.detector, trace=self.trace,
         )
         self.last_ctx = ctx
-        ctx.extras["layers"] = {
-            "sensing": self.sensing, "control": self.control,
-            "v2x": self.v2x, "uu": self.uu,
-            "core": self.core, "platform": self.platform,
-            "lowalt_sensing": self.lowalt_sensing, "uav": self.uav,
-            "uav_nav": self.uav_nav, "utm": self.utm,
-            "logistics": self.logistics, "state": self.state_layer,
-            "task": self.task, "chain": self.chain_layer,
-            "defense": self.defense_layer,
-        }
+        ctx.extras["layers"] = {slot.name: slot.layer for slot in self._layer_slots}
         ctx.extras["airspace"] = self.airspace
         ctx.extras["lowalt"] = self._lowalt_extras
         if self.airspace is not None:
             self._lowalt_extras["conflicts"] = self.airspace.conflicts()
         try:
-            self.scheduler.tick(ctx)
-            if self.trace is not None:
-                self.trace.after_scheduler(ctx)
-            if self.sensing is not None:
-                self.sensing.tick(ctx)
-            if self.lowalt_sensing is not None:
-                self.lowalt_sensing.tick(ctx)
-            if self.v2x is not None:
-                self.v2x.tick(ctx)
-            self.uu.tick(ctx)
-            if self.uav is not None:
-                self.uav.tick(ctx)
-            if self.core is not None:
-                self.core.tick(ctx)
+            # 攻击钩子会直接改核心网/平台状态（A5 注册风暴等），且运行在 scheduler.tick
+            # 里、早于 core.tick。这里与层快照用同一把锁，保证 Web/探针直接读层时不并发。
+            with contextlib.ExitStack() as stack:
+                if self.core is not None:
+                    stack.enter_context(self.core.lock)
+                if self.platform is not None:
+                    stack.enter_context(self.platform.lock)
+                self.scheduler.tick(ctx)
                 if self.trace is not None:
-                    self.trace.after_layer("core", ctx)
-            self.auth.tick(ctx)
-            if self.utm is not None:
-                self.utm.tick(ctx)
-            if self.logistics is not None:
-                self.logistics.tick(ctx)
-            if self.platform is not None:
-                self.platform.tick(ctx)
-                if self.trace is not None:
-                    self.trace.after_layer("platform", ctx)
-            if self.control is not None:
-                self.control.tick(ctx)
-            if self.uav_nav is not None:
-                self.uav_nav.tick(ctx)
-            if self.state_layer is not None:
-                self.state_layer.tick(ctx)
-            if self.chain_layer is not None:
-                self.chain_layer.tick(ctx)
-            if self.defense_layer is not None:
-                self.defense_layer.tick(ctx)
-            if self.task is not None:
-                self.task.tick(ctx)
-            if self.scene.streams.graph:
-                self.edge.tick(ctx)
+                    self.trace.after_scheduler(ctx)
+            for slot in self._layer_slots:
+                slot.layer.tick(ctx)
+                if slot.boundary is not None and self.trace is not None:
+                    self.trace.after_layer(slot.boundary, ctx)
         finally:
             self._update_flags()
         self.t += self.scene.step_s
@@ -249,6 +257,7 @@ class Simulation:
         self.stats.vehicles = len(vehicles)
         if self.trace is not None:
             self.trace.after_tick(ctx)
+        self._publish_snapshot()
         return True
 
     def _update_flags(self) -> None:
@@ -309,6 +318,8 @@ class Simulation:
         返回 False 表示等待期间收到了 stop。
         """
         self.pause(reason)
+        # 停在安全边界：先把当前状态发布成只读快照，读侧在暂停期间不碰活状态。
+        self._publish_snapshot()
         # 让 API 的 step() 知道线程已经停在边界上。
         self._paused_ack.set()
         with self._pause_gate:
@@ -386,12 +397,19 @@ class Simulation:
             if self.sumo is not None:
                 self.sumo.close()
         finally:
-            self.sink.close()
+            # 逐个收尾：任何一步失败都不能跳过后面的刷盘/清单，否则会产出"有数据没清单"的 run。
+            def _safe(name: str, fn, *args) -> None:
+                try:
+                    fn(*args)
+                except Exception as exc:  # noqa: BLE001
+                    self.stats.note("warn", f"{name} 失败：{exc}")
+
+            _safe("sink.close", self.sink.close)
             if self.core is not None:
-                self.core.close()
+                _safe("core.close", self.core.close)
             if self.platform is not None:
-                self.platform.close()
-            self.truth.write_manifest({
+                _safe("platform.close", self.platform.close)
+            _safe("truth.write_manifest", self.truth.write_manifest, {
                 "run_id": self.run_id,
                 "scene": self.scene.name,
                 "seed": self.scene.seed,
@@ -399,10 +417,11 @@ class Simulation:
                 "step_s": self.scene.step_s,
                 "records": self.stats.records_total,
                 "bytes": self.stats.bytes_total,
+                "actuator_errors": self.stats.actuator_errors,
                 "attacks": self.stats.attacks.snapshot(),
                 "estimate": estimate_scene(self.scene).as_dict(),
             })
-            self.truth.close()
+            _safe("truth.close", self.truth.close)
 
     # ------------------------------------------------------------------
     def submit_attack(self, spec) -> list[str]:
@@ -442,6 +461,37 @@ class Simulation:
         return out
 
     def snapshot(self) -> dict[str, Any]:
+        """只读快照：返回已发布快照的浅拷贝，只覆盖少量标量活字段。
+
+        列表/字典等复合结构在发布后不再被改写，因此多线程序列化是安全的；
+        状态、仿真时间、错误等标量每 tick 变化，读时覆盖可避免暂停/停止时滞后。
+        """
+        base = self._snap
+        if base is None:
+            base = self._build_snapshot()
+            self._snap = base
+        out = dict(base)
+        out["state"] = self.state
+        out["sim_time"] = round(self.t, 3)
+        if self.error:
+            out["error"] = self.error
+        else:
+            out.pop("error", None)
+        if self.trace is not None:
+            out["trace"] = self._trace_view()
+        return out
+
+    def _trace_view(self) -> dict[str, Any]:
+        step = (self.trace.last_step or {}) if self.trace is not None else {}
+        return {"enabled": True, "cursor": self.trace.seq if self.trace is not None else 0,
+                "step_mode": self._step_mode,
+                "pause_reason": self._pause_reason,
+                "step": ({"step_id": step.get("step_id"),
+                          "title": step.get("title"),
+                          "reason": step.get("reason")}
+                         if step else None)}
+
+    def _build_snapshot(self) -> dict[str, Any]:
         vehicles = []
         if self.sumo is not None:
             for v in self.sumo.vehicles().values():
@@ -534,14 +584,7 @@ class Simulation:
         if self.detector is not None:
             snap["detector"] = self.detector.snapshot()
         if self.trace is not None:
-            step = self.trace.last_step or {}
-            snap["trace"] = {"enabled": True, "cursor": self.trace.seq,
-                             "step_mode": self._step_mode,
-                             "pause_reason": self._pause_reason,
-                             "step": ({"step_id": step.get("step_id"),
-                                       "title": step.get("title"),
-                                       "reason": step.get("reason")}
-                                      if step else None)}
+            snap["trace"] = self._trace_view()
         if self.error:
             snap["error"] = self.error
         return snap

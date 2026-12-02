@@ -20,10 +20,10 @@
     </nav>
   </div>
   <div class="status">
-    <span id="stateBadge" class="badge idle">未启动</span>
+    <span id="stateBadge" class="badge idle" aria-live="polite">未启动</span>
     <div class="metric"><span>仿真时间</span><b id="simTime">0.0 s</b></div>
-    <div class="metric"><span>倍速</span><b id="speedLabel">1.0×</b></div>
-    <div class="metric"><span>在线车辆</span><b id="vehCount">0</b></div>
+    <div class="metric metric-speed"><span>倍速</span><b id="speedLabel">1.0×</b></div>
+    <div class="metric metric-veh"><span>在线车辆</span><b id="vehCount">0</b></div>
   </div>
   <div class="controls">
     <button id="btnStart" class="primary">开始</button>
@@ -31,24 +31,27 @@
     <button id="btnResume">继续</button>
     <button id="btnStop" class="danger">停止</button>
     <a class="trace-link" href="/trace" title="打开运行追踪页">运行追踪</a>
-    <label class="speedbox">时长
-      <input id="durationInput" type="number" min="5" max="600" value="60" style="width:64px"/> s
-    </label>
-    <label class="speedbox">倍速
-      <select id="speedSelect">
-        <option value="0.5">0.5×</option>
-        <option value="1" selected>1×</option>
-        <option value="2">2×</option>
-        <option value="4">4×</option>
-        <option value="8">8×</option>
-      </select>
-    </label>
+    <div class="params" id="paramBox">
+      <label class="speedbox">时长
+        <input id="durationInput" type="number" min="5" max="600" value="60" style="width:64px"/> s
+      </label>
+      <label class="speedbox">倍速
+        <select id="speedSelect">
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+          <option value="8">8×</option>
+        </select>
+      </label>
+    </div>
+    <button id="btnParams" class="ghostbtn" type="button" title="运行参数">参数</button>
   </div>
 </header>
 
 <main>
   <section class="stage">
-    <canvas id="map"></canvas>
+    <canvas id="map" role="img" aria-label="实时路网与低空态势图，详情见右侧实体表"></canvas>
     <div class="legend" id="mapLegend">
       <span><i class="dot car"></i>普通车辆</span>
       <span><i class="dot truck"></i>大型车</span>
@@ -88,7 +91,7 @@
   </section>
 
   <aside class="panel">
-    <nav class="tabs">
+    <nav class="tabs" role="tablist" aria-label="数据面板">
       <button data-tab="entities" class="active">参与实体</button>
       <button data-tab="stats">统计</button>
       <button data-tab="infra">网络/平台</button>
@@ -106,6 +109,7 @@
           <tbody></tbody>
         </table>
       </div>
+      <p class="muted small" id="entityTrunc"></p>
     </div>
 
     <div class="tab-pane" id="tab-stats">
@@ -230,7 +234,7 @@
 
 <footer>
   <span id="hwInfo">读取硬件信息…</span>
-  <span id="connInfo" class="muted">未连接</span>
+  <span id="connInfo" class="muted" aria-live="polite">未连接</span>
 </footer>
 
 <div class="modal-backdrop" id="cleanupModal" hidden>
@@ -309,6 +313,6 @@
   </div>
 </div>
 
-<script src="/static/app.js"></script>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

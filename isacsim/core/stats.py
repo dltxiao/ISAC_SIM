@@ -47,6 +47,12 @@ class RunStats:
         self.state = "idle"
         self.speed = 1.0
         self.notes: deque[dict[str, Any]] = deque(maxlen=200)
+        # SSE/读路径错误：不计入仿真失败，但要可见（前端据此显示"数据过期"）。
+        self.stream_errors = 0
+        self._last_stream_error_note = 0.0
+        # 执行器失败（slowDown/setSpeed/remove 等）：用于区分"攻击没生效"与"执行器没执行"。
+        self.actuator_errors = 0
+        self._last_actuator_note = 0.0
 
     # ---- 记录计数 -------------------------------------------------------
     def add_record(self, stream: str, nbytes: int) -> None:
@@ -104,6 +110,25 @@ class RunStats:
         with self.lock:
             self.notes.append({"t": round(self.sim_time, 3), "level": level, "msg": message})
 
+    def actuator_error(self, action: str, target: str, exc: BaseException) -> None:
+        with self.lock:
+            self.actuator_errors += 1
+            now = time.time()
+            if now - self._last_actuator_note >= 2.0:
+                self._last_actuator_note = now
+                self.notes.append({"t": round(self.sim_time, 3), "level": "warn",
+                                   "msg": f"执行器 {action} 失败 @ {target}: {exc}"})
+
+    def note_stream_error(self, message: str) -> None:
+        """记录一次读路径/SSE 构建失败；同一类错误最多每 2 s 写一条备注。"""
+        with self.lock:
+            self.stream_errors += 1
+            now = time.time()
+            if now - self._last_stream_error_note >= 2.0:
+                self._last_stream_error_note = now
+                self.notes.append({"t": round(self.sim_time, 3),
+                                   "level": "error", "msg": f"读路径错误：{message}"})
+
     # ---- 快照 -----------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
@@ -123,6 +148,8 @@ class RunStats:
                 "alerts": dict(self.alerts),
                 "alert_total": self.alert_total,
                 "anomaly_entities": len(self.anomaly_entities),
+                "stream_errors": self.stream_errors,
+                "actuator_errors": self.actuator_errors,
                 "latency_ms": self.latency_snapshot(),
                 "wall_elapsed_s": round(time.time() - self.started_wall, 2),
                 "notes": list(self.notes)[-20:],

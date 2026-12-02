@@ -90,7 +90,7 @@
   flex: 0 0 auto;
 }
 .watch-tree { overflow: auto; padding: 2px 6px 20px; }
-.watch-group { margin: 7px 0 2px; padding: 4px 6px; color: #607a93;
+.watch-group { margin: 7px 0 2px; padding: 4px 6px; color: #7d93a9;
   font: 700 10px/1 var(--trace-mono); letter-spacing: .8px; text-transform: uppercase; }
 .watch-item {
   display: flex; align-items: baseline; gap: 6px;
@@ -193,7 +193,7 @@
   display: flex; flex-wrap: wrap; gap: 3px 9px;
   margin-top: 4px; color: #9db3c9; font: 9.5px/1.35 var(--trace-mono);
 }
-.nc-metrics i { font-style: normal; color: #607a93; margin-right: 3px; }
+.nc-metrics i { font-style: normal; color: #7d93a9; margin-right: 3px; }
 .card {
   min-width: 0;
   display: flex; flex-direction: column;
@@ -221,7 +221,7 @@
 .card-head .tag.attack { background: #4a1d1d; color: #ffb3b3; }
 .card-head .tag.alert { background: #4a1d1d; color: #ffb3b3; }
 .card-body { --card-pad-top: 7px; flex: 1 1 auto; padding: var(--card-pad-top) 9px 9px; overflow: auto; max-height: 330px; }
-.card-empty { color: #657d94; font: 11px var(--trace-mono); padding: 4px 0; }
+.card-empty { color: #7d93a9; font: 11px var(--trace-mono); padding: 4px 0; }
 
 .kv { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 3px 8px; font: 11px/1.5 var(--trace-mono); }
 .kv .k { color: #7892ab; overflow: hidden; text-overflow: ellipsis; }
@@ -265,7 +265,7 @@ table.watch-table tbody td:first-child { color: #dcebff; }
   font: 9px/1.4 var(--trace-mono); background: #3c1d1d; color: #ffadad;
 }
 .flag.warn { background: #3b2a12; color: #ffd28a; }
-.muted-row { color: #607a93; }
+.muted-row { color: #7d93a9; }
 
 .event-list { display: flex; flex-direction: column; }
 .event-item {
@@ -431,7 +431,34 @@ table.watch-table tbody td:first-child { color: #dcebff; }
 }
 
 /* v0.5.0: 场景切换 */
-.trace-brand { min-width: 560px; }
-.trace-brand h1 { white-space: nowrap; }
-#traceSceneSwitch { margin-left: 6px; }
+.trace-brand { min-width: 0; flex: 1 1 auto; overflow: hidden; }
+.trace-brand > div { min-width: 0; }
+.trace-brand h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#traceSceneSwitch { margin-left: 6px; flex-shrink: 0; }
 #traceSceneSwitch .scene-btn { padding: 6px 10px; }
+
+/* 顶栏单行：1366/1280 不再折成 112 px（docs/17 §U2） */
+.trace-top { gap: 14px; flex-wrap: nowrap; }
+.trace-status { flex: 0 1 auto; gap: 14px; flex-wrap: nowrap; min-width: 0; }
+.trace-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+.trace-actions > button, .trace-actions > .backlink,
+.trace-status .metric, .trace-brand .scene-btn { white-space: nowrap; flex-shrink: 0; }
+
+@media (max-width: 1500px) {
+  .trace-brand p { display: none; }
+  .trace-brand h1 { font-size: 14px; }
+  .trace-status { gap: 10px; }
+  .trace-actions { gap: 5px; }
+  .trace-actions > button { padding: 6px 9px; font-size: 12px; }
+}
+
+@media (max-width: 1200px) {
+  .trace-brand h1 { font-size: 13px; }
+  .trace-status .metric:nth-child(4) { display: none; }  /* cursor：详情里可见 */
+  .trace-actions > .backlink { padding: 6px 4px; }
+}
+
+@media (max-width: 1000px) {
+  .trace-status .metric:nth-child(3) { display: none; }  /* tick：阶段条里可见 */
+  .trace-brand .trace-logo { display: none; }
+}

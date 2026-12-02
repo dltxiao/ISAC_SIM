@@ -53,7 +53,7 @@ class EdgeLayer:
         for v in vehicles:
             edges.append({"src": f"veh:{v.vid}", "dst": "net:uu",
                           "kind": "uu", "w": 0.5})
-        uu = ctx.extras.get("layers", {}).get("uu")
+        uu = ctx.layer("uu")
         for uav in ctx.uavs.values():
             edges.append({"src": f"uav:{uav.uav_id}", "dst": "utm:UTM-01",
                           "kind": "c2", "w": 0.8})
@@ -69,11 +69,11 @@ class EdgeLayer:
                     edges.append({"src": f"uav:{uav.uav_id}", "dst": f"isac:{s.id}",
                                   "kind": "coverage3d", "w": round(1.0 - d / s.range_m, 3)})
 
-        core = ctx.extras.get("core") or ctx.extras.get("layers", {}).get("core")
+        core = ctx.extras.get("core") or ctx.layer("core")
         if core is not None:
             nodes.extend(core.graph_nodes())
             edges.extend(core.graph_edges())
-        platform = ctx.extras.get("platform") or ctx.extras.get("layers", {}).get("platform")
+        platform = ctx.extras.get("platform") or ctx.layer("platform")
         if platform is not None:
             nodes.extend(platform.graph_nodes())
             edges.extend(platform.graph_edges())

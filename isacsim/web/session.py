@@ -1,6 +1,7 @@
 """Web 会话管理：单机单会话，后台线程跑仿真，前台只读快照。"""
 from __future__ import annotations
 
+import json
 import threading
 import time
 import zipfile
@@ -12,6 +13,46 @@ from ..config import ROOT, default_scene, load_scene
 from ..core.engine import Simulation
 from ..core.preflight import hardware_info, estimate_scene
 from ..detect.reference import ReferenceDetector
+
+
+RUN_META = "run_meta.json"
+
+
+def _scan_run_dir(path: Path) -> dict[str, int]:
+    """统计一次运行的事件数与字节数；只在无缓存时调用。"""
+    events = 0
+    truth = path / "truth" / "events.jsonl"
+    try:
+        if truth.exists():
+            events = sum(1 for line in truth.read_text(encoding="utf-8").splitlines() if line.strip())
+    except OSError:
+        events = 0
+    size = 0
+    try:
+        size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+    except OSError:
+        pass
+    return {"events": events, "size_bytes": size}
+
+
+def _read_run_meta(path: Path) -> dict[str, int] | None:
+    try:
+        data = json.loads((path / RUN_META).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        return {"events": int(data["events"]), "size_bytes": int(data["size_bytes"])}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _write_run_meta(path: Path, meta: dict[str, int]) -> None:
+    try:
+        (path / RUN_META).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
 
 
 class SessionError(RuntimeError):
@@ -27,9 +68,10 @@ def normalize_scene(scene: str | None) -> str:
 
 
 class SessionManager:
-    def __init__(self) -> None:
+    def __init__(self, scene: str = "road", out_root: str | Path | None = None) -> None:
         self.lock = threading.RLock()
-        self.scene_name = "road"
+        self.scene_name = normalize_scene(scene)
+        self.out_root = Path(out_root) if out_root else ROOT / "out" / "web"
         self.sim: Simulation | None = None
         self.thread: threading.Thread | None = None
         self.run_dir: Path | None = None
@@ -58,7 +100,7 @@ class SessionManager:
             scn.streams.jsonl = True
             scn.streams.gzip = False
             run_id = f"web-{scene}-{seed}-{time.strftime('%H%M%S')}"
-            out = ROOT / "out" / "web" / run_id
+            out = self.out_root / run_id
             detector = ReferenceDetector(scn)
             sim = Simulation(scn, run_id=run_id, out_dir=out, detector=detector,
                              realtime=True, speed=speed,
@@ -66,7 +108,7 @@ class SessionManager:
             self.sim = sim
             self.run_dir = out
             try:
-                marker_dir = ROOT / "out" / "web"
+                marker_dir = self.out_root
                 marker_dir.mkdir(parents=True, exist_ok=True)
                 (marker_dir / f".active-{self.scene_name}").write_text(run_id, encoding="utf-8")
             except OSError:
@@ -94,8 +136,10 @@ class SessionManager:
             self.sim.request_stop()
             if self.thread is not None:
                 self.thread.join(timeout=8)
+            if self.run_dir is not None and self.run_dir.is_dir():
+                _write_run_meta(self.run_dir, _scan_run_dir(self.run_dir))
             try:
-                marker = ROOT / "out" / "web" / f".active-{self.scene_name}"
+                marker = self.out_root / f".active-{self.scene_name}"
                 if marker.exists() and marker.read_text(encoding="utf-8").strip() == self.sim.run_id:
                     marker.unlink(missing_ok=True)
             except OSError:
@@ -122,6 +166,11 @@ class SessionManager:
             return False
         return self.sim.cancel_attack(attack_id)
 
+    def note_stream_error(self, exc: BaseException) -> None:
+        """SSE/读路径失败上报；不影响仿真状态，只做计数与限频备注。"""
+        if self.sim is not None:
+            self.sim.stats.note_stream_error(str(exc))
+
     # ------------------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
         if self.sim is None:
@@ -147,6 +196,16 @@ class SessionManager:
                     "last_step": None, "cursor": 0, "state": "idle",
                     "t": 0.0, "tick": 0}
         return self.sim.trace.snapshot()
+
+    def trace_incremental(self, **kwargs: Any) -> dict[str, Any]:
+        if self.sim is None or self.sim.trace is None:
+            return {"schema": "isacsim.trace/1", "enabled": False, "run_id": None,
+                    "cursor": 0, "t": 0.0, "tick": 0, "state": "idle",
+                    "resync": True, "targets_rev": 0, "targets": [], "frames": {},
+                    "frames_rev": {}, "changed_ids": [], "events_after": 0,
+                    "events": [], "steps": [], "last_step": None, "attacks": {},
+                    "stage_bar": None, "affected": [], "providers": []}
+        return self.sim.trace.incremental_state(**kwargs)
 
     def trace_targets(self) -> list[dict[str, Any]]:
         if self.sim is None or self.sim.trace is None:
@@ -185,7 +244,7 @@ class SessionManager:
         current = self.active_run_dir()
         if current is not None:
             out.append(current)
-        base = ROOT / "out" / "web"
+        base = self.out_root
         try:
             for marker in base.glob(".active-*"):
                 run_id = marker.read_text(encoding="utf-8").strip()
@@ -203,23 +262,23 @@ class SessionManager:
         return hw
 
     def runs(self) -> list[dict[str, Any]]:
-        base = ROOT / "out" / "web"
+        base = self.out_root
         if not base.exists():
             return []
         out = []
         for d in sorted(base.iterdir(), reverse=True):
             if not d.is_dir():
                 continue
-            events = 0
-            tp = d / "truth" / "events.jsonl"
-            if tp.exists():
-                events = sum(1 for line in tp.read_text(encoding="utf-8").splitlines() if line.strip())
-            out.append({"run_id": d.name, "events": events,
-                        "size_mb": round(sum(f.stat().st_size for f in d.rglob("*") if f.is_file()) / 2**20, 2)})
+            meta = _read_run_meta(d)
+            if meta is None:
+                meta = _scan_run_dir(d)
+                _write_run_meta(d, meta)
+            out.append({"run_id": d.name, "events": meta["events"],
+                        "size_mb": round(meta["size_bytes"] / 2**20, 2)})
         return out[:50]
 
     def download(self, run_id: str) -> Path:
-        base = ROOT / "out" / "web"
+        base = self.out_root
         src = base / run_id
         if not src.is_dir() or base not in src.parents:
             raise SessionError("运行目录不存在")
@@ -230,6 +289,3 @@ class SessionManager:
                     if f.is_file():
                         zf.write(f, f.relative_to(src))
         return target
-
-
-MANAGER = SessionManager()
