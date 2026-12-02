@@ -1,5 +1,10 @@
 # 跨层攻击实现解析（A1–A10）
 
+> 状态：实现说明（v0.3 基线）
+> 适用版本：v0.3.0（2026-11-03）
+> 最后核对：行号/接口以当时代码为准
+> 读者：后端 / 攻击剧本作者
+
 > 代码基线：`feature/trace-watch`（v0.3.0 + A1–A10 TraceProfile），2026-11-03。
 > 本目录按“代码走读”方式解释每个攻击剧本：入口、选目标、注入点、下游消费、真值、检测、时序、边界与复现。
 > 共享机制（`AttackSpec`、调度器、HookBus、`ctx.emit`、真值落盘）以 [A1](A1-感知篡改诱导通信拥塞.md) §2–§4 为准，A2–A10 只写差异。
@@ -69,7 +74,7 @@ POST /api/attacks
   → AttackScheduler.tick(): truth.add(inst.truth())
 ```
 
-每个 tick 的层序（[engine.py](../../isacsim/core/engine.py:123)）：
+每个 tick 的层序（[engine.py](../../isacsim/core/engine.py#L123)）：
 
 ```text
 scheduler → sensing → v2x → uu → core → auth → platform → control → task → edge

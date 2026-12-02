@@ -1,7 +1,11 @@
 # 运行追踪与单步调试（Trace / Watch）设计
 
-> 状态：**v1.3 可运行原型**（`feature/trace-watch`，全量 pytest 通过）。
-> 已实现 A1–A10 检查点、core/platform provider 与事件、会话/流表、平台 token/订阅表；**未实现**增量 SSE、回放/导出、origin、focus、单控制者。
+> 状态：现行索引
+> 适用版本：v0.5.x
+> 最后核对：2026-12-02 @ 3dd8465
+> 读者：后端 / 前端 / 验收
+> 已实现 A1–A10/U1–U6 检查点、core/platform provider 与事件、会话/流表、平台 token/订阅表、
+> 增量 SSE、低空前端回放、运行产物导出、watch/阶段条 focus；**未实现**服务端回放、单控制者、origin。
 > 完整差异与已知限制见 [12 当前实现状态](12-当前实现状态.md)；代码基线为 `master`（含通信层扩展与 SpanContext 命名）。
 > 目标读者：仿真后端、Web 前端、攻击剧本作者、演示/验收人员。
 
@@ -50,7 +54,7 @@
 │    ├─ TraceStore：frames / events / steps / cursor                   │
 │    └─ StepController：pause_at（Condition）/ StepFrame                │
 └──────────────────────────────┼───────────────────────────────────────┘
-                               │ REST + SSE（当前全量 snapshot）
+                               │ REST + 增量 SSE（resync/frames/events）
 ┌──────────────────────────────┴───────────────────────────────────────┐
 │  独立页面 /trace                                                     │
 │  左：Watch 树   中：卡片/表格   右：Trace/Xref   底：时间轴/单步     │
@@ -70,7 +74,8 @@
 | ADR-07 | 实时只能“冻结/前进”，回退用回放 | 仿真不能倒带；回放从 JSONL + `graph.snapshot` 重建 |
 | ADR-08 | 真值单独命名空间，默认折叠 | 检测器不读真值；演示页也不能让观众误以为检测用了真值 |
 
-> 当前落地：ADR-01/02/03/04 已实现；ADR-05 的 `after_scheduler`/`after_layer`/`after_tick` 已实现；ADR-06 已用于 A1–A10；ADR-07/08 未实现。
+> 当前落地：ADR-01/02/03/04 已实现；ADR-05 的 `after_scheduler`/`after_layer`/`after_tick` 已实现；
+> ADR-06 已用于 A1–A10/U1–U6；ADR-07 的“低空前端回放”已实现（服务端回放未做）；ADR-08 未实现。
 
 ## 5. 文档索引
 
@@ -105,9 +110,9 @@
 
 ### 6.2 规划中
 
-- 增量 SSE、回放/导出；
+- 服务端回放 / `trace.jsonl`；
 - HookBus/emit origin；
-- focus 与单控制者；
+- 单控制者；
 - 多攻击并存时每个攻击独立 profile（阶段条目前只显示最近一起）；
 - truth 演示命名空间。
 
@@ -129,7 +134,7 @@
 4. **单步可控**：检查点在安全边界暂停；暂停后状态不变。（A1–A10 已实现）
 5. **低开销**：60 s 场景 trace 开销目标 <5% 墙钟时间；当前全量 pytest 通过，尚未做正式 60 s 开销基准。（待验证）
 6. **可复现**：同 seed 同参数，单步与连续运行的观测记录/真值一致（排除 `t_wall_ns` 与检测时延）。（部分测试覆盖）
-7. **可复盘**：trace.jsonl、回放、导出。（未实现）
+7. **可复盘**：低空前端回放与运行产物导出已实现；服务端 `trace.jsonl`/服务端回放未实现。
 
 ## 8. 与现有文档的关系
 

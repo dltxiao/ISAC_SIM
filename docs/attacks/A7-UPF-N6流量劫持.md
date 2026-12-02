@@ -1,5 +1,10 @@
 # A7 UPF/N6 流量劫持：代码走读与实现解析
 
+> 状态：实现说明（v0.3 基线）
+> 适用版本：v0.3.0（2026-11-03）
+> 最后核对：行号/接口以当时代码为准
+> 读者：后端 / 攻击剧本作者
+
 > 代码基线：`feature/trace-watch`（v0.3.0 + A1–A10 TraceProfile），2026-11-03。
 > 共享机制见 [A1 §2–§4](A1-感知篡改诱导通信拥塞.md)；本文只写 A7 的差异。
 > 目标：解释“UPF 路由改到 EVIL → 伪造 CPM 进平台 → 云控制动”的代码路径，并明确它不是真实的 N6 抓包/转发。
@@ -65,7 +70,7 @@ core.upf.set_route(ctx, "dn:EVIL-01")
 
 ### 4.1 UPF 路由改向
 
-`UPF.set_route()`（[upf.py](../../isacsim/layers/core/upf.py:20)）：
+`UPF.set_route()`（[upf.py](../../isacsim/layers/core/upf.py#L20)）：
 
 ```python
 self.route_override = route
@@ -128,7 +133,7 @@ a=0.8 的 3 s 攻击实测 13 条 `control.command`（旧实现固定 0.5 s，�
 
 ## 6. 真值
 
-`CampaignA7.truth()`（[campaigns.py](../../isacsim/attacks/campaigns.py:501)）实测：
+`CampaignA7.truth()`（[campaigns.py](../../isacsim/attacks/campaigns.py#L501)）实测：
 
 ```json
 {

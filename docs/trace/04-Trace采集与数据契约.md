@@ -1,5 +1,10 @@
 # 04 Trace 采集与数据契约
 
+> 状态：现行
+> 适用版本：v0.5.x
+> 最后核对：2026-12-02 @ 3dd8465
+> 读者：后端 / 前端 / 验收
+
 > **当前状态（2026-11-02）**：`ctx.emit` 观察、A1–A10 StepFrame、雷达/CAM/CPM 事件桥、core/app/defense 事件与 100 ms 聚合已实现；Hook before/after、origin、增量游标、trace.jsonl 未实现。
 > 本文同时保留目标契约与已实现契约；未实现项已明确标注。完整差异见 [12 当前实现状态](12-当前实现状态.md)。
 
@@ -199,7 +204,7 @@ Trace 不是“再写一遍仿真”，而是从现有代码的少数稳定接�
 | sensor rows | 80 | 截断（客户端再显示 40） |
 | fleet rows | 40 | `truncated` |
 | core/platform 表 | 40 | `total`/`truncated` |
-| 单条 SSE | 无显式上限（全量 snapshot） | 未做裁剪 |
+| 单条 SSE | 增量帧（targets/frames/events），重帧 2 Hz 节流 | 超限由 resync 兜底 |
 
 > 设计中的“每 target 600 帧、事件 10k、Step 200、SSE 256 KB”未实现。
 

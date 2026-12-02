@@ -1,5 +1,10 @@
 # A8 NEF/订阅篡改：代码走读与实现解析
 
+> 状态：实现说明（v0.3 基线）
+> 适用版本：v0.3.0（2026-11-03）
+> 最后核对：行号/接口以当时代码为准
+> 读者：后端 / 攻击剧本作者
+
 > 代码基线：`feature/trace-watch`（v0.3.0 + A1–A10 TraceProfile），2026-11-03。
 > 共享机制见 [A1 §2–§4](A1-感知篡改诱导通信拥塞.md)；本文只写 A8 的差异。
 > 目标：解释“NEF 退订 → 平台订阅撤销 → ingest 漏事件 → 云控制动”的代码路径，并说明 stop 的不对称清理。
@@ -129,7 +134,7 @@ control.inject_brake(ctx, self.veh_id, decel=1.5 + 2.0 * amp, duration=1.0)
 
 ## 6. 真值
 
-`CampaignA8.truth()`（[campaigns.py](../../isacsim/attacks/campaigns.py:718)）实测：
+`CampaignA8.truth()`（[campaigns.py](../../isacsim/attacks/campaigns.py#L718)）实测：
 
 ```json
 {

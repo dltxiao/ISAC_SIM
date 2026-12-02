@@ -1,5 +1,10 @@
 # 07 API 与回放
 
+> 状态：现行
+> 适用版本：v0.5.x
+> 最后核对：2026-12-02 @ 3dd8465
+> 读者：后端 / 前端 / 验收
+
 > **当前状态（2026-10-30）**：实时 REST/SSE 已实现；`/api/trace/frames`、按 step id 查询、增量 `since`、回放、导出、control owner 未实现。
 > 本文的 3.2/3.4/4.2/5.3/6 为规划契约；实际可用接口见 §1.1 与 [12 当前实现状态](12-当前实现状态.md)。
 
@@ -106,7 +111,7 @@ data: {"schema":"isacsim.trace/1","cursor":1842,"frames":{...},"events":[...],"l
 
 - 现有流继续给主控制台用；
 - 追踪页用 `/api/trace/stream`，避免把 10 Hz watch 数据塞进主控制台的 6.7 Hz 快照；
-- 两者共享 `MANAGER`，但 payload 独立。
+- 两者共享 `app.state.sessions`，但 payload 独立。
 
 ## 5. 控制
 

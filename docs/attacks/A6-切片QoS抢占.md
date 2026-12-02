@@ -1,5 +1,10 @@
 # A6 切片/QoS 抢占：代码走读与实现解析
 
+> 状态：实现说明（v0.3 基线）
+> 适用版本：v0.3.0（2026-11-03）
+> 最后核对：行号/接口以当时代码为准
+> 读者：后端 / 攻击剧本作者
+
 > 代码基线：`feature/trace-watch`（v0.3.0 + A1–A10 TraceProfile），2026-11-03。
 > 共享机制见 [A1 §2–§4](A1-感知篡改诱导通信拥塞.md)；本文只写 A6 的差异。
 > 目标：解释“5QI 79→9 + 平台 ingest 延迟 + 伪造 CPM + 制动”的真实代码路径，以及哪些只是语义状态、没有进入真实调度。
@@ -74,7 +79,7 @@ def ready(ctx):
 
 ### 4.1 QoS 修改
 
-`SMF.modify_qos()`（[smf.py](../../isacsim/layers/core/smf.py:100)）：
+`SMF.modify_qos()`（[smf.py](../../isacsim/layers/core/smf.py#L100)）：
 
 ```python
 qos.five_qi = int(five_qi)
@@ -145,7 +150,7 @@ control.inject_brake(ctx, self.veh_id, decel=self.brake_decel, duration=1.0)
 
 ## 6. 真值
 
-`CampaignA6.truth()`（[campaigns.py](../../isacsim/attacks/campaigns.py:643)）实测：
+`CampaignA6.truth()`（[campaigns.py](../../isacsim/attacks/campaigns.py#L643)）实测：
 
 ```json
 {

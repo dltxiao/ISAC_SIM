@@ -16,6 +16,8 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Local gate (python/js/schema)
         run: python scripts/dev_check.py
+      - name: Docs gate (links/status/index/stale)
+        run: python scripts/docs_check.py
       - name: Static tests (no SUMO)
         run: >
           pytest -q

@@ -1,5 +1,10 @@
 # 03 Watch 模型与攻击无关框架
 
+> 状态：现行
+> 适用版本：v0.5.x
+> 最后核对：2026-12-02 @ 3dd8465
+> 读者：后端 / 前端 / 验收
+
 > **当前状态（2026-11-02）**：`WatchTarget/WatchFrame/TraceEvent` 的概念已落地；`WatchProvider` 已用于 Core/Platform；`TraceProfile` 当前是 Python `StageSpec`（kind/predicate/pause_at），A1–A10 已接入。
 > `TraceProfile.targets/narrative`、声明式 DSL、truth 仍为设计。差异见 [12 当前实现状态](12-当前实现状态.md)。
 

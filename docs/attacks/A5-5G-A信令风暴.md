@@ -1,5 +1,10 @@
 # A5 5G-A 信令风暴：代码走读与实现解析
 
+> 状态：实现说明（v0.3 基线）
+> 适用版本：v0.3.0（2026-11-03）
+> 最后核对：行号/接口以当时代码为准
+> 读者：后端 / 攻击剧本作者
+
 > 代码基线：`feature/trace-watch`（v0.3.0 + A1–A10 TraceProfile），2026-11-03。
 > 共享机制见 [A1 §2–§4](A1-感知篡改诱导通信拥塞.md)；本文只写 A5 的差异。
 > 目标：解释“伪 UE 注册洪泛 → AMF 过载 → PDU 会话失败 → 平台延迟 → 云控”在代码里真正发生了什么，以及标称速率与实际发射速率的差异。
@@ -141,7 +146,7 @@ platform.submit_control(ctx, token_id=token, ...)   # token 为空就下一 tick
 
 ## 6. 真值
 
-`CampaignA5.truth()`（[campaigns.py](../../isacsim/attacks/campaigns.py:421)）实测：
+`CampaignA5.truth()`（[campaigns.py](../../isacsim/attacks/campaigns.py#L421)）实测：
 
 ```json
 {
